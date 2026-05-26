@@ -13,20 +13,20 @@ Lorem ipsum...
 
 # Tecnologias
 
-**Frontend**
-- Typescript
-    - Electron Vite
-    - Tailwind
-
----
 **Base de datos**
-- MySQL o MySQLite
+- MySQL
 
 ---
 **Backend**
-> A discusion
+- Python
+    - Fastapi
+    - uvicorn
 
 # Documentacion
+
+## Listado de endpoints
+
+Listado: [Endpoints en Notion](https://www.notion.so/Quintal-36af0e5388c58029891cf94c9b2fee12?source=copy_link)
 
 ## Diagrama ER
 ```mermaid
@@ -202,7 +202,58 @@ erDiagram
 ```
 
 # Estructura
-> Aun checandose
-```
-
+```bash
+backend/
+│
+├── app/
+│   ├── main.py                  # Punto de entrada de FastAPI
+│   │
+│   ├── core/                    # Configuración global del proyecto
+│   │   ├── config.py            # Variables de entorno/settings
+│   │   ├── security.py          # JWT, hashing, auth
+│   │   ├── database.py          # Conexión DB
+│   │   └── dependencies.py      # Dependencias reutilizables
+│   │
+│   ├── models/                  # Modelos ORM (SQLAlchemy)
+│   │   ├── user_model.py
+│   │   └── ...
+│   │
+│   ├── schemas/                 # Esquemas Pydantic
+│   │   ├── user_schema.py
+│   │   └── ...
+│   │
+│   ├── routes/                  # Endpoints/API routers
+│   │   ├── user_routes.py
+│   │   ├── auth_routes.py
+│   │   └── ...
+│   │
+│   ├── modules/                 # Lógica de negocio
+│   │   ├── users/
+│   │   │   ├── service.py
+│   │   │   ├── repository.py
+│   │   │   └── utils.py
+│   │   │
+│   │   └── auth/
+│   │       ├── service.py
+│   │       └── repository.py
+│   │
+│   ├── middleware/              # Middlewares personalizados
+│   │   └── auth_middleware.py
+│   │
+│   ├── utils/                   # Helpers generales
+│   │   ├── responses.py
+│   │   ├── validators.py
+│   │   └── logger.py
+│   │
+│   └── tests/                   # Tests
+│       ├── test_users.py
+│       └── ...
+│
+├── migrations/                  # Alembic
+│
+├── .env
+├── requirements.txt
+├── alembic.ini
+├── README.md
+└── run.py
 ```
