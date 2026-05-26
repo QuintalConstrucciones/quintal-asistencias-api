@@ -9,7 +9,7 @@
 
 # Descripcion
 
-Lorem ipsum...
+Este proyecto es una API Rest necesaria para el funcionamiento del software QuintalControl, una app de reportes de asistencia de trabajadores de la empresa Quintal Construcciones.
 
 # Tecnologias
 
@@ -21,6 +21,63 @@ Lorem ipsum...
 - Python
     - Fastapi
     - uvicorn
+
+# Flujo de trabajo
+
+El proyecto utiliza una estrategia de ramas estilo **Git Flow simplificado**, con tres niveles:
+
+| Rama             | Propósito                                                                                                                    |
+| :--------------- | :--------------------------------------------------------------------------------------------------------------------------- |
+| `main`           | Rama de producción / despliegue. Solo recibe merges desde `develop` cuando el código está estable y probado.                 |
+| `develop`        | Rama de integración. Todas las ramas de funcionalidad hacen merge aquí antes de llegar a `main`.                             |
+| `feature/fun_##` | Una rama por cada funcionalidad listada en el plan de trabajo. Se crean desde `develop` y se fusionan de vuelta a `develop`. |
+
+```mermaid
+gitGraph
+   commit id: "init"
+   branch develop
+   checkout develop
+
+   branch feature/fun_01
+   checkout feature/fun_01
+   commit id: "fun_01: signup"
+   checkout develop
+   merge feature/fun_01
+
+   branch feature/fun_03
+   checkout feature/fun_03
+   commit id: "fun_03: login"
+   checkout develop
+   merge feature/fun_03
+
+   branch feature/fun_07
+   checkout feature/fun_07
+   commit id: "fun_07: weather"
+   checkout develop
+   merge feature/fun_07
+
+   checkout main
+   merge develop id: "release v1.0"
+```
+
+## Comandos de flujo
+
+```bash
+# 1. Crear rama de funcionalidad desde develop
+git checkout develop
+git pull origin develop
+git checkout -b feature/fun_01
+
+# 2. Trabajar y hacer commits
+git add .
+git commit -m "fun_01: implementar endpoint POST /auth/signup"
+
+# 3. Hacer merge hacia develop (via Pull Request en GitHub)
+git push origin feature/fun_01
+
+# 4. Cuando develop está estable, merge a main para despliegue
+# (solo el Techlead hace merge a main)
+```
 
 # Documentacion
 
