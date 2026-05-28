@@ -1,1 +1,20 @@
-# Esquemas Pydantic para login y token de autenticación
+from pydantic import BaseModel, EmailStr
+from typing import Optional
+
+class LoginRequest(BaseModel):
+    email: EmailStr
+    password: str
+
+class UserResponse(BaseModel):
+    usuario_sistema_id: int
+    nombre: str
+    email: str
+    rol: str
+    activo: int
+
+    class Config:
+        from_attributes = True
+
+class TokenResponse(BaseModel):
+    token: str
+    expiration: str
