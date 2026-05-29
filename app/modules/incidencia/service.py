@@ -1,1 +1,58 @@
 # Lógica de negocio / servicio para incidencia
+import re
+from sqlalchemy.orm import Session
+from fastapi import HTTPException, status
+from app.models.incidencia_model import Incidencia
+from app.schemas.incidencia_schema import IncidenciaCreate
+from app.modules.incidencia.repository import IncidenciaRepository
+
+class IncidenciaService:
+    @staticmethod
+    def generate_next_folio(db: Session) -> str:
+        """
+        Genera el siguiente folio secuencial único para una incidencia.
+        El formato de salida es 'INC-XXX' (por ejemplo: INC-001, INC-008, INC-010).
+        """
+        last_folio = IncidenciaRepository.get_last_folio(db)
+        if not last_folio:
+            return "INC-001"
+        
+        # Intentar extraer la parte numérica usando regex
+        match = re.match(r"^INC-(\d+)$", last_folio)
+        if match:
+            current_num = int(match.group(1))
+            next_num = current_num + 1
+            return f"INC-{next_num:03d}"
+        
+        return "INC-001"
+
+    @staticmethod
+    def create_incidencia(db: Session, data: IncidenciaCreate, current_user_id: int) -> Incidencia:
+        """
+        Registra una nueva incidencia en la base de datos.
+        
+        - Genera automáticamente un folio secuencial único.
+        - Asigna el ID del usuario autenticado (extraído de JWT) al campo usuario_sistema_id (autorizado_por).
+        """
+        # 1. Generar folio secuencial
+        folio = IncidenciaService.generate_next_folio(db)
+        
+        # 2. Instanciar el modelo mapeando los campos correspondientes.
+        # Sobreescribimos usuario_sistema_id (autorizado_por) con el ID del token JWT del usuario actual.
+        nueva_incidencia = Incidencia(
+            folio=folio,
+            tipo=data.tipo,
+            observaciones=data.observaciones,
+            usuario_sistema_id=current_user_id,
+            asistencia_id=data.asistencia_id
+        )
+        
+        # 3. Insertar el registro en la base de datos usando el repositorio
+        try:
+            return IncidenciaRepository.create(db, nueva_incidencia)
+        except Exception as e:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Error interno al guardar la incidencia en la base de datos: {str(e)}"
+            )
