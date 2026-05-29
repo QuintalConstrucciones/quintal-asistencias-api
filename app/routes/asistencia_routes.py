@@ -1,1 +1,37 @@
-# Rutas / Endpoints de FastAPI para asistencia
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.orm import Session
+from datetime import date
+from typing import Optional
+
+from app.core.database import get_db
+from app.schemas.asistencia_schema import AsistenciaDiariaResponse
+from app.modules.asistencia.service import AsistenciaService
+
+router = APIRouter(prefix="/asistencia", tags=["Asistencias"])
+
+@router.get("/diaria", response_model=AsistenciaDiariaResponse)
+def get_asistencia_diaria(
+    fecha: Optional[date] = Query(None, description="Fecha de consulta (YYYY-MM-DD)"),
+    estado: str = Query("todos", description="Filtrar por estado (todos, puntual, falta, etc.)"),
+    categoria: str = Query("todas", description="Filtrar por categoría (todas, ID, o nombre)"),
+    buscar: str = Query("", description="Buscar por nombre, apellidos o número de empleado"),
+    page: int = Query(1, ge=1, description="Número de página"),
+    per_page: int = Query(100, ge=1, le=100, description="Registros por página"),
+    db: Session = Depends(get_db)
+):
+    """
+    Obtiene las asistencias diarias de los trabajadores con paginación y filtros por:
+    - Fecha específica
+    - Estado de asistencia
+    - Categoría (todas, por ID, o nombre de categoría)
+    - Búsqueda (nombre, apellido paterno/materno, o número de empleado)
+    """
+    return AsistenciaService.get_asistencia_diaria(
+        db=db,
+        fecha_consulta=fecha,
+        page=page,
+        per_page=per_page,
+        estado=estado,
+        categoria=categoria,
+        buscar=buscar
+    )
