@@ -3,7 +3,7 @@ import re
 from sqlalchemy.orm import Session
 from fastapi import HTTPException, status
 from app.models.incidencia_model import Incidencia
-from app.schemas.incidencia_schema import IncidenciaCreate
+from app.schemas.incidencia_schema import IncidenciaCreate, IncidenciaUpdate
 from app.modules.incidencia.repository import IncidenciaRepository
 
 class IncidenciaService:
@@ -55,4 +55,42 @@ class IncidenciaService:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=f"Error interno al guardar la incidencia en la base de datos: {str(e)}"
+            )
+
+    @staticmethod
+    def update_incidencia(db: Session, folio: str, data: IncidenciaUpdate) -> Incidencia | None:
+        """
+        Actualiza de forma parcial una incidencia existente por su folio.
+        
+        - Si no se encuentra, retorna None.
+        - Aplica cambios dinámicamente ignorando valores nulos no enviados (exclude_unset=True).
+        """
+        # 1. Buscar la incidencia existente en la base de datos
+        incidencia = IncidenciaRepository.get_by_folio(db, folio)
+        if not incidencia:
+            return None
+        
+        # 2. Regla de Negocio Pendiente (TODO)
+        # TODO: Validar que la incidencia solo sea editable si corresponde a un periodo abierto
+        
+        # 3. Convertir el esquema a diccionario ignorando los valores no provistos en la petición
+        update_data = data.model_dump(exclude_unset=True)
+        
+        # 4. Omitir trabajador_id si fue enviado, ya que la relación es por asistencia_id en el modelo Incidencia
+        update_data.pop("trabajador_id", None)
+        
+        # 5. Aplicar dinámicamente los campos actualizados al modelo
+        for key, value in update_data.items():
+            setattr(incidencia, key, value)
+            
+        # 6. Guardar cambios en la base de datos
+        try:
+            db.commit()
+            db.refresh(incidencia)
+            return incidencia
+        except Exception as e:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Error interno al actualizar la incidencia en la base de datos: {str(e)}"
             )

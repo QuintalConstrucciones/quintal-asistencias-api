@@ -1,9 +1,9 @@
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, status, HTTPException
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.dependencies import get_current_user
 from app.models.usuario_sistema_model import UsuarioSistema
-from app.schemas.incidencia_schema import IncidenciaCreate, IncidenciaResponse
+from app.schemas.incidencia_schema import IncidenciaCreate, IncidenciaResponse, IncidenciaUpdate
 from app.modules.incidencia.service import IncidenciaService
 
 router = APIRouter(prefix="/incidencias", tags=["Incidencias"])
@@ -27,3 +27,31 @@ def create_incidencia(
         current_user_id=current_user.usuario_sistema_id
     )
     return nueva_incidencia
+
+@router.patch("/{id}", status_code=status.HTTP_200_OK)
+def update_incidencia(
+    id: str,
+    data: IncidenciaUpdate,
+    db: Session = Depends(get_db),
+    current_user: UsuarioSistema = Depends(get_current_user)
+):
+    """
+    Editar de forma parcial una incidencia existente por su folio.
+    
+    - **Requisito de seguridad**: Cabecera 'Authorization: Bearer <token>' con un token JWT válido.
+    - **Path Parameter**: 'id' representa el folio de la incidencia (ej: 'INC-001').
+    - **Payload Opcional**: Campos a actualizar (tipo, observaciones, asistencia_id, trabajador_id).
+    - **Respuesta**: Confirmación de la edición parcial exitosa.
+    """
+    incidencia_actualizada = IncidenciaService.update_incidencia(
+        db=db,
+        folio=id,
+        data=data
+    )
+    if not incidencia_actualizada:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"La incidencia con folio '{id}' no existe en la base de datos."
+        )
+    return {"message": "ok"}
+

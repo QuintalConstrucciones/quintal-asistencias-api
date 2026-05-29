@@ -26,3 +26,11 @@ class IncidenciaRepository:
         db.commit()
         db.refresh(incidencia)
         return incidencia
+
+    @staticmethod
+    def get_by_folio(db: Session, folio: str) -> Incidencia | None:
+        """
+        Busca una incidencia en la base de datos por su folio.
+        """
+        return db.query(Incidencia).filter(Incidencia.folio == folio).first()
+
