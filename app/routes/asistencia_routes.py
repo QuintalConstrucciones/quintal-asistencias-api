@@ -4,6 +4,7 @@ from datetime import date
 from typing import Optional
 
 from app.core.database import get_db
+from app.core.dependencies import get_current_user
 from app.schemas.asistencia_schema import AsistenciaDiariaResponse
 from app.modules.asistencia.service import AsistenciaService
 
@@ -17,7 +18,8 @@ def get_asistencia_diaria(
     buscar: str = Query("", description="Buscar por nombre, apellidos o número de empleado"),
     page: int = Query(1, ge=1, description="Número de página"),
     per_page: int = Query(100, ge=1, le=100, description="Registros por página"),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user = Depends(get_current_user)
 ):
     """
     Obtiene las asistencias diarias de los trabajadores con paginación y filtros por:
