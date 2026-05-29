@@ -1,5 +1,5 @@
 from fastapi import FastAPI
-from app.routes import auth_routes
+from app.routes import auth_routes, asistencia_routes
 
 app = FastAPI(
     title="Quintal Control API",
@@ -9,6 +9,7 @@ app = FastAPI(
 
 # Registro de rutas
 app.include_router(auth_routes.router)
+app.include_router(asistencia_routes.router)
 
 @app.get("/")
 def read_root():
