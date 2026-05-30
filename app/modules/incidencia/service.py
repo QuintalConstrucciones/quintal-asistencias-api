@@ -58,12 +58,13 @@ class IncidenciaService:
             )
 
     @staticmethod
-    def update_incidencia(db: Session, folio: str, data: IncidenciaUpdate) -> Incidencia | None:
+    def update_incidencia(db: Session, folio: str, data: IncidenciaUpdate, current_user_id: int) -> Incidencia | None:
         """
         Actualiza de forma parcial una incidencia existente por su folio.
         
         - Si no se encuentra, retorna None.
         - Aplica cambios dinámicamente ignorando valores nulos no enviados (exclude_unset=True).
+        - Registra al usuario autenticado actual como el autorizador de la modificación.
         """
         # 1. Buscar la incidencia existente en la base de datos
         incidencia = IncidenciaRepository.get_by_folio(db, folio)
@@ -83,7 +84,10 @@ class IncidenciaService:
         for key, value in update_data.items():
             setattr(incidencia, key, value)
             
-        # 6. Guardar cambios en la base de datos
+        # 6. Actualizar el usuario que autoriza / modifica la incidencia
+        incidencia.usuario_sistema_id = current_user_id
+            
+        # 7. Guardar cambios en la base de datos
         try:
             db.commit()
             db.refresh(incidencia)

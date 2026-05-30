@@ -28,7 +28,7 @@ def create_incidencia(
     )
     return nueva_incidencia
 
-@router.patch("/{id}", status_code=status.HTTP_200_OK)
+@router.patch("/{id}", response_model=IncidenciaResponse, status_code=status.HTTP_200_OK)
 def update_incidencia(
     id: str,
     data: IncidenciaUpdate,
@@ -41,17 +41,18 @@ def update_incidencia(
     - **Requisito de seguridad**: Cabecera 'Authorization: Bearer <token>' con un token JWT válido.
     - **Path Parameter**: 'id' representa el folio de la incidencia (ej: 'INC-001').
     - **Payload Opcional**: Campos a actualizar (tipo, observaciones, asistencia_id, trabajador_id).
-    - **Respuesta**: Confirmación de la edición parcial exitosa.
+    - **Respuesta**: Confirmación de la edición parcial exitosa con el folio.
     """
     incidencia_actualizada = IncidenciaService.update_incidencia(
         db=db,
         folio=id,
-        data=data
+        data=data,
+        current_user_id=current_user.usuario_sistema_id
     )
     if not incidencia_actualizada:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"La incidencia con folio '{id}' no existe en la base de datos."
         )
-    return {"message": "ok"}
+    return incidencia_actualizada
 

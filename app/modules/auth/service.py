@@ -41,5 +41,11 @@ class AuthService:
         # Retorna el esquema TokenResponse
         return TokenResponse(
             token=access_token,
-            expiration=expiration
+            expiration=expiration,
+            usuario={
+                "id": user.usuario_sistema_id,
+                "nombre": user.nombre,
+                "email": user.email,
+                "rol": user.rol
+            }
         )
