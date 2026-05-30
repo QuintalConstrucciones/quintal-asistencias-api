@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.routes import auth_routes
+from app.routes import auth_routes, asistencia_routes
 
 app = FastAPI(
     title="Quintal Control API",
@@ -19,3 +19,13 @@ app.add_middleware(
 
 # Registro de rutas
 app.include_router(auth_routes.router)
+app.include_router(asistencia_routes.router)
+
+@app.get("/")
+def read_root():
+    return {"message": 
+            """
+            <h1>>Bienvenido a la API de Quintal Control</h1
+            <p> Ingresa a <a href="/docs">/docs</a> para ver la documentación de la API y probar los endpoints.</p>
+            """
+            }
