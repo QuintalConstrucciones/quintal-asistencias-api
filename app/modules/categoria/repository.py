@@ -17,3 +17,11 @@ class CategoriaRepository:
             .group_by(Categoria.categoria_id)
             .all()
         )
+        
+    @staticmethod
+    def create(db: Session, nombre: str, descripcion: str = None):
+        categoria = Categoria(nombre=nombre, descripcion=descripcion)
+        db.add(categoria)
+        db.commit()
+        db.refresh(categoria)
+        return categoria

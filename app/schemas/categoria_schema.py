@@ -15,3 +15,8 @@ class CategoriaResponse(BaseModel):
 class CategoriaListResponse(BaseModel):
     total: int
     data: list[CategoriaResponse]
+    
+class CategoriaCreate(BaseModel):
+    nombre: str
+    descripcion: Optional[str] = None
+    
