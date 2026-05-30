@@ -1,7 +1,9 @@
 # app/modules/categoria/service.py
 from sqlalchemy.orm import Session
+from starlette import status
+from starlette.exceptions import HTTPException
 from app.modules.categoria.repository import CategoriaRepository
-from app.schemas.categoria_schema import CategoriaCreate, CategoriaResponse, CategoriaListResponse
+from app.schemas.categoria_schema import CategoriaCreate, CategoriaResponse, CategoriaListResponse, CategoriaUpdate
 
 class CategoriaService:
     @staticmethod
@@ -22,6 +24,23 @@ class CategoriaService:
     @staticmethod
     def crear(db: Session, form: CategoriaCreate) -> CategoriaResponse:
         categoria = CategoriaRepository.create(db, nombre=form.nombre, descripcion=form.descripcion)
+        return CategoriaResponse(
+            categoria_id=categoria.categoria_id,
+            nombre=categoria.nombre,
+            descripcion=categoria.descripcion,
+            activo=categoria.activo,
+            trabajadores=0
+        )
+        
+    @staticmethod
+    def actualizar(db: Session, categoria_id: int, form: CategoriaUpdate) -> CategoriaResponse:
+        categoria = CategoriaRepository.get_by_id(db, categoria_id)
+        if not categoria:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Categoría no encontrada"
+            )
+        categoria = CategoriaRepository.update(db, categoria, nombre=form.nombre, descripcion=form.descripcion)
         return CategoriaResponse(
             categoria_id=categoria.categoria_id,
             nombre=categoria.nombre,

@@ -19,9 +19,27 @@ class CategoriaRepository:
         )
         
     @staticmethod
+    def get_by_id(db: Session, categoria_id: int):
+        return (
+            db.query(Categoria)
+            .filter(Categoria.categoria_id == categoria_id, Categoria.deleted_at.is_(None))
+            .first()
+        )
+        
+    @staticmethod
     def create(db: Session, nombre: str, descripcion: str = None):
         categoria = Categoria(nombre=nombre, descripcion=descripcion)
         db.add(categoria)
+        db.commit()
+        db.refresh(categoria)
+        return categoria
+    
+    @staticmethod
+    def update(db: Session, categoria: Categoria, nombre: str = None, descripcion: str = None):
+        if nombre is not None:
+            categoria.nombre = nombre
+        if descripcion is not None:
+            categoria.descripcion = descripcion
         db.commit()
         db.refresh(categoria)
         return categoria

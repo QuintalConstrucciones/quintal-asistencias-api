@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.dependencies import get_current_user
-from app.schemas.categoria_schema import CategoriaCreate, CategoriaListResponse, CategoriaResponse, CategoriaResponse
+from app.schemas.categoria_schema import CategoriaCreate, CategoriaListResponse, CategoriaResponse, CategoriaResponse, CategoriaUpdate
 from app.modules.categoria.service import CategoriaService
 
 router = APIRouter(prefix="/categorias", tags=["Categorías"])
@@ -21,3 +21,12 @@ def crear_categoria(
     current_user=Depends(get_current_user)
 ):
     return CategoriaService.crear(db, form)
+
+@router.put("/{categoria_id}", response_model=CategoriaResponse)
+def actualizar_categoria(
+    categoria_id: int,
+    form: CategoriaUpdate,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user)
+):
+    return CategoriaService.actualizar(db, categoria_id, form)

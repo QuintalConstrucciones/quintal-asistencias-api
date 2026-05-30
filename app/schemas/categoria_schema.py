@@ -20,3 +20,6 @@ class CategoriaCreate(BaseModel):
     nombre: str
     descripcion: Optional[str] = None
     
+class CategoriaUpdate(BaseModel):
+    nombre: Optional[str] = None
+    descripcion: Optional[str] = None
