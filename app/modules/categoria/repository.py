@@ -43,3 +43,10 @@ class CategoriaRepository:
         db.commit()
         db.refresh(categoria)
         return categoria
+    
+    @staticmethod
+    def delete(db: Session, categoria: Categoria):
+        from datetime import datetime
+        categoria.deleted_at = datetime.now()
+        categoria.activo = 0
+        db.commit()

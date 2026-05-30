@@ -48,3 +48,21 @@ class CategoriaService:
             activo=categoria.activo,
             trabajadores=0
         )
+        
+    @staticmethod
+    def eliminar(db: Session, categoria_id: int):
+        categoria = CategoriaRepository.get_by_id(db, categoria_id)
+        if not categoria:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Categoría no encontrada"
+            )
+        # Verificar que no tenga trabajadores activos
+        categorias = CategoriaRepository.get_all(db)
+        for cat, trabajadores in categorias:
+            if cat.categoria_id == categoria_id and trabajadores > 0:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="No se puede eliminar una categoría con trabajadores activos"
+                )
+        CategoriaRepository.delete(db, categoria)

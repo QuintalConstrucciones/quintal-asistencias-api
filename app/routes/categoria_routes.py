@@ -22,7 +22,7 @@ def crear_categoria(
 ):
     return CategoriaService.crear(db, form)
 
-@router.put("/{categoria_id}", response_model=CategoriaResponse)
+@router.patch("/{categoria_id}", response_model=CategoriaResponse)
 def actualizar_categoria(
     categoria_id: int,
     form: CategoriaUpdate,
@@ -30,3 +30,12 @@ def actualizar_categoria(
     current_user=Depends(get_current_user)
 ):
     return CategoriaService.actualizar(db, categoria_id, form)
+
+@router.delete("/{categoria_id}")
+def eliminar_categoria(
+    categoria_id: int,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user)
+):
+    CategoriaService.eliminar(db, categoria_id)
+    return {"message": "ok"}
