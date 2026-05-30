@@ -15,6 +15,13 @@ class UserResponse(BaseModel):
     class Config:
         from_attributes = True
 
+class UsuarioToken(BaseModel):
+    id: int
+    nombre: str
+    email: str
+    rol: str
+
 class TokenResponse(BaseModel):
     token: str
     expiration: str
+    usuario: UsuarioToken

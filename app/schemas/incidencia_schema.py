@@ -3,7 +3,6 @@ from pydantic import BaseModel, Field
 from typing import Optional
 
 class IncidenciaCreate(BaseModel):
-    usuario_sistema_id: int = Field(..., description="ID del usuario del sistema")
     asistencia_id: int = Field(..., description="ID de la asistencia relacionada")
     tipo: str = Field(..., description="Tipo de incidencia (permiso_con_goce, permiso_sin_goce, incapacidad_imss, accidente_trabajo, justificada)")
     observaciones: Optional[str] = Field(None, max_length=500, description="Observaciones adicionales de la incidencia")
