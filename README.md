@@ -170,7 +170,8 @@ erDiagram
   importacion_checador {
     int importacion_checador_id PK
     datetime fecha_importacion
-    string ruta
+    string nombre_archivo
+    string contenido_archivo
     int importado_por FK
     int registros_procesados
     int duplicados_descartados
