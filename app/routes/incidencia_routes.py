@@ -1,1 +1,58 @@
-# Rutas / Endpoints de FastAPI para incidencia
+from fastapi import APIRouter, Depends, status, HTTPException
+from sqlalchemy.orm import Session
+from app.core.database import get_db
+from app.core.dependencies import get_current_user
+from app.models.usuario_sistema_model import UsuarioSistema
+from app.schemas.incidencia_schema import IncidenciaCreate, IncidenciaResponse, IncidenciaUpdate
+from app.modules.incidencia.service import IncidenciaService
+
+router = APIRouter(prefix="/incidencias", tags=["Incidencias"])
+
+@router.post("/create", response_model=IncidenciaResponse, status_code=status.HTTP_201_CREATED)
+def create_incidencia(
+    data: IncidenciaCreate,
+    db: Session = Depends(get_db),
+    current_user: UsuarioSistema = Depends(get_current_user)
+):
+    """
+    Registrar una nueva incidencia en la base de datos.
+    
+    - **Requisito de seguridad**: Cabecera 'Authorization: Bearer <token>' con un token JWT válido.
+    - **Generación de Folio**: El folio se genera automáticamente con formato secuencial (ej. INC-008).
+    - **Autorización**: El ID del usuario actual que realiza la solicitud se asocia a la incidencia como la persona que la autoriza.
+    """
+    nueva_incidencia = IncidenciaService.create_incidencia(
+        db=db,
+        data=data,
+        current_user_id=current_user.usuario_sistema_id
+    )
+    return nueva_incidencia
+
+@router.patch("/{id}", response_model=IncidenciaResponse, status_code=status.HTTP_200_OK)
+def update_incidencia(
+    id: str,
+    data: IncidenciaUpdate,
+    db: Session = Depends(get_db),
+    current_user: UsuarioSistema = Depends(get_current_user)
+):
+    """
+    Editar de forma parcial una incidencia existente por su folio.
+    
+    - **Requisito de seguridad**: Cabecera 'Authorization: Bearer <token>' con un token JWT válido.
+    - **Path Parameter**: 'id' representa el folio de la incidencia (ej: 'INC-001').
+    - **Payload Opcional**: Campos a actualizar (tipo, observaciones, asistencia_id, trabajador_id).
+    - **Respuesta**: Confirmación de la edición parcial exitosa con el folio.
+    """
+    incidencia_actualizada = IncidenciaService.update_incidencia(
+        db=db,
+        folio=id,
+        data=data,
+        current_user_id=current_user.usuario_sistema_id
+    )
+    if not incidencia_actualizada:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"La incidencia con folio '{id}' no existe en la base de datos."
+        )
+    return incidencia_actualizada
+
