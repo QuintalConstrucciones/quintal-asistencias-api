@@ -12,6 +12,6 @@ class ImportacionChecadorRepository:
             fecha_importacion=datetime.utcnow()
         )
         db.add(importacion)
-        db.commit()
+        db.flush()      # envía el INSERT sin cerrar la transacción (el servicio hará el commit final)
         db.refresh(importacion)
         return importacion
