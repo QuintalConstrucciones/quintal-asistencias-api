@@ -1,1 +1,274 @@
-# Lógica de negocio / servicio para importación checador (procesamiento de archivos del checador)
+import time
+from datetime import datetime
+from sqlalchemy.orm import Session
+
+from app.modules.importacion_checador.repository import ImportacionRepository
+from app.modules.importacion_checador.utils import parsear_txt
+from app.schemas.importacion_schema import (
+    ImportacionResponse,
+    ImportacionHistorialResponse,
+    ImportacionHistorialItem,
+    NoRegistradoItem,
+    RegistroRawItem
+)
+
+
+class ImportacionService:
+
+    @staticmethod
+    def procesar_archivo(
+        db: Session,
+        contenido: str,
+        ruta: str,
+        importado_por: int
+    ) -> ImportacionResponse:
+
+        inicio = time.time()
+
+        # 1. Parsear el TXT
+        registros = parsear_txt(contenido)
+
+        # 2. Crear registro de importación
+        importacion = ImportacionRepository.crear_importacion(db, ruta, importado_por)
+
+        # 3. Cargar checadas ya existentes en BD para saltar duplicados acumulativos
+        existentes = ImportacionRepository.obtener_checadas_existentes(db)
+
+        # 4. Contadores y resultados
+        procesados = 0
+        duplicados = 0
+        no_registrados = 0
+        no_registrados_detalle: list[NoRegistradoItem] = []
+        registros_resultado: list[RegistroRawItem] = []
+
+        # Set para controlar duplicados dentro del lote actual
+        # (empleado + fecha_hora ya procesados en esta importación)
+        lote_actual: set[tuple] = set()
+
+        for reg in registros:
+            numero_empleado_raw = reg['numero_empleado_raw']
+            fecha_hora = reg['fecha_hora']
+
+            # ─── A. Saltar registros ya importados en el pasado ───────────
+            if (numero_empleado_raw, fecha_hora) in existentes:
+                continue  # silencioso, no cuenta en ningún contador
+
+            # ─── B. Verificar duplicado por checada repetida (<30s) ───────
+            # Revisar en BD + en el lote actual
+            es_duplicado = ImportacionRepository.existe_checada_cercana(
+                db, numero_empleado_raw, fecha_hora
+            )
+            if not es_duplicado:
+                # Revisar en el lote actual de esta importación
+                for emp, fh in lote_actual:
+                    if emp == numero_empleado_raw:
+                        diff = abs((fecha_hora - fh).total_seconds())
+                        if diff <= 30:
+                            es_duplicado = True
+                            break
+
+            if es_duplicado:
+                ImportacionRepository.crear_registro_raw(
+                    db,
+                    numero_registro=reg['numero_registro'],
+                    numero_empleado_raw=numero_empleado_raw,
+                    nombre_raw=reg['nombre_raw'],
+                    tipo_asistencia=reg['tipo_asistencia'],
+                    fecha_hora=fecha_hora,
+                    resultado='duplicado',
+                    importacion_id=importacion.importacion_checador_id
+                )
+                existentes.add((numero_empleado_raw, fecha_hora))
+                lote_actual.add((numero_empleado_raw, fecha_hora))
+                duplicados += 1
+
+                registros_resultado.append(RegistroRawItem(
+                    numero_empleado_raw=numero_empleado_raw,
+                    nombre_raw=reg['nombre_raw'],
+                    evento='IN' if reg['tipo_asistencia'] == 1 else 'OUT',
+                    fecha_hora=fecha_hora,
+                    resultado='duplicado'
+                ))
+                continue
+
+            # ─── C. Buscar trabajador ──────────────────────────────────────
+            trabajador = ImportacionRepository.buscar_trabajador(db, numero_empleado_raw)
+
+            if not trabajador:
+                ImportacionRepository.crear_registro_raw(
+                    db,
+                    numero_registro=reg['numero_registro'],
+                    numero_empleado_raw=numero_empleado_raw,
+                    nombre_raw=reg['nombre_raw'],
+                    tipo_asistencia=reg['tipo_asistencia'],
+                    fecha_hora=fecha_hora,
+                    resultado='empleado_no_encontrado',
+                    importacion_id=importacion.importacion_checador_id
+                )
+                existentes.add((numero_empleado_raw, fecha_hora))
+                lote_actual.add((numero_empleado_raw, fecha_hora))
+                no_registrados += 1
+
+                # Agregar al detalle solo si no se reportó antes
+                if not any(
+                    n.numero_empleado_raw == numero_empleado_raw
+                    for n in no_registrados_detalle
+                ):
+                    no_registrados_detalle.append(NoRegistradoItem(
+                        numero_empleado_raw=numero_empleado_raw,
+                        nombre_raw=reg['nombre_raw']
+                    ))
+
+                registros_resultado.append(RegistroRawItem(
+                    numero_empleado_raw=numero_empleado_raw,
+                    nombre_raw=reg['nombre_raw'],
+                    evento='IN' if reg['tipo_asistencia'] == 1 else 'OUT',
+                    fecha_hora=fecha_hora,
+                    resultado='empleado_no_encontrado'
+                ))
+                continue
+
+            # ─── D. Obtener turno del trabajador para ese día ──────────────
+            turno = ImportacionRepository.obtener_turno(
+                db, trabajador.trabajador_id, fecha_hora
+            )
+
+            # Si es turno de descanso (hora_entrada = None), ignorar checada
+            if turno and turno.hora_entrada is None:
+                continue
+
+            # ─── E. Crear o actualizar asistencia ─────────────────────────
+            asistencia_id = None
+
+            if reg['tipo_asistencia'] == 1:  # ENTRADA
+                asistencia = ImportacionRepository.buscar_asistencia_por_fecha(
+                    db, trabajador.trabajador_id, fecha_hora
+                )
+                if not asistencia:
+                    # Crear nueva asistencia con entrada
+                    asistencia = ImportacionRepository.crear_asistencia(
+                        db,
+                        trabajador_id=trabajador.trabajador_id,
+                        fecha=fecha_hora,
+                        entrada_real=fecha_hora
+                    )
+                elif not asistencia.entrada_real:
+                    # Asistencia existe pero sin entrada (solo tenía salida)
+                    asistencia = ImportacionRepository.actualizar_entrada(
+                        db, asistencia, fecha_hora
+                    )
+                # Si ya tiene entrada, no hacemos nada (ya checó entrada)
+
+                asistencia_id = asistencia.asistencia_id
+
+            else:  # SALIDA (tipo == 2)
+                # Buscar asistencia abierta (sin salida) más reciente
+                # Maneja turno nocturno donde la salida puede ser del día siguiente
+                asistencia = ImportacionRepository.buscar_asistencia_abierta(
+                    db, trabajador.trabajador_id
+                )
+                if not asistencia:
+                    # Caso raro: checada de salida sin entrada previa
+                    asistencia = ImportacionRepository.crear_asistencia(
+                        db,
+                        trabajador_id=trabajador.trabajador_id,
+                        fecha=fecha_hora,
+                        salida_real=fecha_hora
+                    )
+                else:
+                    asistencia = ImportacionRepository.actualizar_salida_y_estado(
+                        db, asistencia, fecha_hora, turno
+                    )
+
+                asistencia_id = asistencia.asistencia_id
+
+            # ─── F. Guardar registro raw ───────────────────────────────────
+            ImportacionRepository.crear_registro_raw(
+                db,
+                numero_registro=reg['numero_registro'],
+                numero_empleado_raw=numero_empleado_raw,
+                nombre_raw=reg['nombre_raw'],
+                tipo_asistencia=reg['tipo_asistencia'],
+                fecha_hora=fecha_hora,
+                resultado='procesado',
+                importacion_id=importacion.importacion_checador_id,
+                asistencia_id=asistencia_id
+            )
+
+            existentes.add((numero_empleado_raw, fecha_hora))
+            lote_actual.add((numero_empleado_raw, fecha_hora))
+            procesados += 1
+
+            registros_resultado.append(RegistroRawItem(
+                numero_empleado_raw=numero_empleado_raw,
+                nombre_raw=reg['nombre_raw'],
+                evento='IN' if reg['tipo_asistencia'] == 1 else 'OUT',
+                fecha_hora=fecha_hora,
+                resultado='procesado'
+            ))
+
+        # 5. Actualizar contadores y commitear todo
+        tiempo_proceso = round(time.time() - inicio, 2)
+        ImportacionRepository.actualizar_contadores(
+            db, importacion, procesados, duplicados, no_registrados, tiempo_proceso
+        )
+        db.commit()
+
+        return ImportacionResponse(
+            importacion_id=importacion.importacion_checador_id,
+            procesados=procesados,
+            duplicados_descartados=duplicados,
+            no_registrados=no_registrados,
+            tiempo_proceso=tiempo_proceso,
+            no_registrados_detalle=no_registrados_detalle,
+            registros=registros_resultado
+        )
+
+    @staticmethod
+    def obtener_historial(db: Session, page: int = 1) -> ImportacionHistorialResponse:
+        total, data = ImportacionRepository.listar_historial(db, page)
+
+        items = [
+            ImportacionHistorialItem(
+                importacion_id=imp.importacion_checador_id,
+                fecha_importacion=imp.fecha_importacion,
+                ruta=imp.ruta,
+                importado_por=imp.usuario.nombre if imp.usuario else 'Desconocido',
+                registros_procesados=imp.registros_procesados,
+                duplicados_descartados=imp.duplicados_descartados,
+                no_registrados=imp.no_registrados,
+                tiempo_proceso=imp.tiempo_proceso
+            )
+            for imp in data
+        ]
+
+        return ImportacionHistorialResponse(total=total, data=items)
+
+    @staticmethod
+    def obtener_detalle(db: Session, importacion_id: int) -> dict:
+        importacion = ImportacionRepository.obtener_por_id(db, importacion_id)
+        if not importacion:
+            from fastapi import HTTPException
+            raise HTTPException(status_code=404, detail="Importación no encontrada")
+
+        registros = [
+            RegistroRawItem(
+                numero_empleado_raw=r.numero_empleado_raw,
+                nombre_raw=r.nombre_raw,
+                evento='IN' if r.tipo_asistencia == 1 else 'OUT',
+                fecha_hora=r.fecha_hora,
+                resultado=r.resultado or ''
+            )
+            for r in importacion.registros_raw
+        ]
+
+        return {
+            "importacion_id": importacion.importacion_checador_id,
+            "fecha_importacion": importacion.fecha_importacion,
+            "ruta": importacion.ruta,
+            "procesados": importacion.registros_procesados,
+            "duplicados_descartados": importacion.duplicados_descartados,
+            "no_registrados": importacion.no_registrados,
+            "tiempo_proceso": importacion.tiempo_proceso,
+            "registros": registros
+        }
