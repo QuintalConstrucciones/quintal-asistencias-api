@@ -169,15 +169,12 @@ class ImportacionRepository:
         importacion.tiempo_proceso = tiempo_proceso
 
     @staticmethod
-    def listar_historial(db: Session, page: int = 1, per_page: int = 20):
-        offset = (page - 1) * per_page
-        total = db.query(func.count(ImportacionChecador.importacion_checador_id)).scalar()
+    def listar_historial(db: Session):
+        total = db.query(func.count(ImportacionChecador.importacion_checador_id)).filter(ImportacionChecador.deleted_at.is_(None)).scalar()
         data = (
             db.query(ImportacionChecador)
             .filter(ImportacionChecador.deleted_at.is_(None))
             .order_by(ImportacionChecador.fecha_importacion.desc())
-            .offset(offset)
-            .limit(per_page)
             .all()
         )
         return total, data

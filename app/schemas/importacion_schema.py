@@ -27,14 +27,13 @@ class ImportacionResponse(BaseModel):
 
 
 class ImportacionHistorialItem(BaseModel):
-    importacion_id: int
-    fecha_importacion: datetime
+    id: int
+    fecha_importacion: str
     ruta: str
     importado_por: str
     registros_procesados: int
-    duplicados_descartados: int
-    no_registrados: int
-    tiempo_proceso: float
+    errores: int
+    estado: str
 
     class Config:
         from_attributes = True
@@ -42,4 +41,6 @@ class ImportacionHistorialItem(BaseModel):
 
 class ImportacionHistorialResponse(BaseModel):
     total: int
+    page: int
+    per_page: int
     data: list[ImportacionHistorialItem]
