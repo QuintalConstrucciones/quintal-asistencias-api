@@ -1,9 +1,16 @@
 import time
-from datetime import datetime
+from bisect import bisect_left, insort
+from datetime import datetime, date
 from sqlalchemy.orm import Session
 
-from app.modules.importacion_checador.repository import ImportacionRepository
-from app.modules.importacion_checador.utils import parsear_txt
+from app.models.turno_model import Turno
+from app.models.asistencia_model import Asistencia
+from app.modules.importacion_checador.repository import (
+    ImportacionRepository,
+    _minutos_tarde,
+    _calcular_flags_entrada
+)
+from app.modules.importacion_checador.utils import parsear_txt, obtener_dia_semana
 from app.schemas.importacion_schema import (
     ImportacionResponse,
     ImportacionHistorialResponse,
@@ -11,6 +18,62 @@ from app.schemas.importacion_schema import (
     NoRegistradoItem,
     RegistroRawItem
 )
+
+
+def _obtener_turno_cache(
+    trabajador_id: int,
+    fecha: datetime,
+    tds_por_trabajador: dict,
+    turnos_dict: dict
+):
+    """
+    Obtiene el turno del trabajador desde caché en memoria.
+    Sin queries a la BD — O(k) donde k = registros del trabajador en turno_dia_semana.
+    Prioridad: excepcion del dia > default.
+    """
+    dia_semana = obtener_dia_semana(fecha)
+    fecha_date = fecha.date()
+    tds_list = tds_por_trabajador.get(trabajador_id, [])
+
+    excepcion = None
+    default = None
+
+    for tds in tds_list:
+        if tds.fecha_inicio > fecha_date:
+            continue
+        if tds.fecha_fin is not None and tds.fecha_fin < fecha_date:
+            continue
+        if tds.es_default == 0 and tds.dia_semana == dia_semana:
+            excepcion = tds
+        elif tds.es_default == 1:
+            default = tds
+
+    turno_id = (excepcion or default)
+    if not turno_id:
+        return None
+    return turnos_dict.get(turno_id.turno_id)
+
+
+def _tiene_checada_cercana(
+    empleado: str,
+    fecha_hora: datetime,
+    index: dict[str, list],
+    segundos: int = 30
+) -> bool:
+    """
+    Verifica proximidad de 30s usando búsqueda binaria sobre lista ordenada.
+    O(log n) vs O(1) DB query, pero sin latencia de red.
+    """
+    tiempos = index.get(empleado, [])
+    if not tiempos:
+        return False
+
+    idx = bisect_left(tiempos, fecha_hora)
+    for i in [idx - 1, idx]:
+        if 0 <= i < len(tiempos):
+            if abs((fecha_hora - tiempos[i]).total_seconds()) <= segundos:
+                return True
+    return False
 
 
 class ImportacionService:
@@ -25,20 +88,22 @@ class ImportacionService:
 
         inicio = time.time()
 
-        # 1. Parsear el TXT
+        # ─── 1. Parsear el TXT ────────────────────────────────────────────
         registros = parsear_txt(contenido)
 
-        # 2. Cargar checadas ya existentes (procesado + duplicado)
-        #    Los 'empleado_no_encontrado' se excluyen para reintento
-        existentes = ImportacionRepository.obtener_checadas_existentes(db)
+        # ─── 2. Cargar todo en memoria (pocas queries grandes) ────────────
+        checadas_index = ImportacionRepository.cargar_checadas_existentes(db)
+        trabajadores_cache = ImportacionRepository.cargar_trabajadores(db)
+        turnos_dict, tds_por_trabajador = ImportacionRepository.cargar_config_turnos(db)
+        asistencias_por_fecha = ImportacionRepository.cargar_asistencias_por_fecha(db)
+        asistencias_abiertas = ImportacionRepository.cargar_asistencias_abiertas(db)
 
-        # 3. Filtrar solo registros nuevos a procesar
+        # ─── 3. Filtrar registros nuevos ──────────────────────────────────
         registros_nuevos = [
             r for r in registros
-            if (r['numero_empleado_raw'], r['fecha_hora']) not in existentes
+            if fecha_hora_no_existe(r['numero_empleado_raw'], r['fecha_hora'], checadas_index)
         ]
 
-        # 4. Si no hay nada nuevo, no crear importacion
         if not registros_nuevos:
             return ImportacionResponse(
                 importacion_id=0,
@@ -50,75 +115,49 @@ class ImportacionService:
                 registros=[]
             )
 
-        # 5. Crear registro de importacion
+        # ─── 4. Crear registro de importación ─────────────────────────────
         importacion = ImportacionRepository.crear_importacion(db, ruta, importado_por)
+        db.flush()
 
-        # 6. Contadores y resultados
+        # ─── 5. Procesar registros ────────────────────────────────────────
         procesados = 0
         duplicados = 0
         no_registrados = 0
         no_registrados_detalle: list[NoRegistradoItem] = []
         registros_resultado: list[RegistroRawItem] = []
 
-        # Set para controlar duplicados dentro del lote actual
-        lote_actual: set[tuple] = set()
-
         for reg in registros_nuevos:
             numero_empleado_raw = reg['numero_empleado_raw']
             fecha_hora = reg['fecha_hora']
+            evento = 'IN' if reg['tipo_asistencia'] == 1 else 'OUT'
 
-            # ─── A. Verificar duplicado por checada repetida (<30s) ───────
-            es_duplicado = ImportacionRepository.existe_checada_cercana(
-                db, numero_empleado_raw, fecha_hora
-            )
-            if not es_duplicado:
-                for emp, fh in lote_actual:
-                    if emp == numero_empleado_raw:
-                        if abs((fecha_hora - fh).total_seconds()) <= 30:
-                            es_duplicado = True
-                            break
-
-            if es_duplicado:
+            # ─── A. Duplicado por checada repetida (<30s) ─────────────────
+            if _tiene_checada_cercana(numero_empleado_raw, fecha_hora, checadas_index):
                 ImportacionRepository.crear_o_actualizar_raw(
-                    db,
-                    numero_registro=reg['numero_registro'],
-                    numero_empleado_raw=numero_empleado_raw,
-                    nombre_raw=reg['nombre_raw'],
-                    tipo_asistencia=reg['tipo_asistencia'],
-                    fecha_hora=fecha_hora,
-                    resultado='duplicado',
-                    importacion_id=importacion.importacion_checador_id
+                    db, reg['numero_registro'], numero_empleado_raw,
+                    reg['nombre_raw'], reg['tipo_asistencia'], fecha_hora,
+                    'duplicado', importacion.importacion_checador_id
                 )
-                existentes.add((numero_empleado_raw, fecha_hora))
-                lote_actual.add((numero_empleado_raw, fecha_hora))
+                insort(checadas_index.setdefault(numero_empleado_raw, []), fecha_hora)
                 duplicados += 1
                 registros_resultado.append(RegistroRawItem(
                     numero_empleado_raw=numero_empleado_raw,
                     nombre_raw=reg['nombre_raw'],
-                    evento='IN' if reg['tipo_asistencia'] == 1 else 'OUT',
-                    fecha_hora=fecha_hora,
-                    resultado='duplicado'
+                    evento=evento, fecha_hora=fecha_hora, resultado='duplicado'
                 ))
                 continue
 
-            # ─── B. Buscar trabajador ──────────────────────────────────────
-            trabajador = ImportacionRepository.buscar_trabajador(db, numero_empleado_raw)
+            # ─── B. Buscar trabajador en caché ────────────────────────────
+            trabajador = trabajadores_cache.get(numero_empleado_raw)
 
             if not trabajador:
                 ImportacionRepository.crear_o_actualizar_raw(
-                    db,
-                    numero_registro=reg['numero_registro'],
-                    numero_empleado_raw=numero_empleado_raw,
-                    nombre_raw=reg['nombre_raw'],
-                    tipo_asistencia=reg['tipo_asistencia'],
-                    fecha_hora=fecha_hora,
-                    resultado='empleado_no_encontrado',
-                    importacion_id=importacion.importacion_checador_id
+                    db, reg['numero_registro'], numero_empleado_raw,
+                    reg['nombre_raw'], reg['tipo_asistencia'], fecha_hora,
+                    'empleado_no_encontrado', importacion.importacion_checador_id
                 )
-                existentes.add((numero_empleado_raw, fecha_hora))
-                lote_actual.add((numero_empleado_raw, fecha_hora))
+                # No agregar a checadas_index para permitir reintento
                 no_registrados += 1
-
                 if not any(n.numero_empleado_raw == numero_empleado_raw for n in no_registrados_detalle):
                     no_registrados_detalle.append(NoRegistradoItem(
                         numero_empleado_raw=numero_empleado_raw,
@@ -127,94 +166,89 @@ class ImportacionService:
                 registros_resultado.append(RegistroRawItem(
                     numero_empleado_raw=numero_empleado_raw,
                     nombre_raw=reg['nombre_raw'],
-                    evento='IN' if reg['tipo_asistencia'] == 1 else 'OUT',
-                    fecha_hora=fecha_hora,
-                    resultado='empleado_no_encontrado'
+                    evento=evento, fecha_hora=fecha_hora, resultado='empleado_no_encontrado'
                 ))
                 continue
 
-            # ─── C. Obtener turno del trabajador para ese dia ──────────────
-            turno = ImportacionRepository.obtener_turno(
-                db, trabajador.trabajador_id, fecha_hora
+            # ─── C. Obtener turno desde caché ─────────────────────────────
+            turno = _obtener_turno_cache(
+                trabajador.trabajador_id, fecha_hora,
+                tds_por_trabajador, turnos_dict
             )
 
-            # Si es turno de descanso (hora_entrada = None), ignorar checada
+            # Si es turno de descanso, ignorar checada
             if turno and turno.hora_entrada is None:
+                insort(checadas_index.setdefault(numero_empleado_raw, []), fecha_hora)
                 continue
 
             # ─── D. Crear o actualizar asistencia ─────────────────────────
             asistencia_id = None
 
             if reg['tipo_asistencia'] == 1:  # ENTRADA
-                asistencia = ImportacionRepository.buscar_asistencia_por_fecha(
-                    db, trabajador.trabajador_id, fecha_hora
-                )
+                key = (trabajador.trabajador_id, fecha_hora.date())
+                asistencia = asistencias_por_fecha.get(key)
+
                 if not asistencia:
-                    # Nueva asistencia — calcula retardo y estado según política
                     asistencia = ImportacionRepository.crear_asistencia(
                         db,
                         trabajador_id=trabajador.trabajador_id,
-                        fecha=fecha_hora,
-                        turno=turno,
-                        entrada_real=fecha_hora
+                        fecha=fecha_hora, turno=turno, entrada_real=fecha_hora
                     )
+                    db.flush()
+                    asistencias_por_fecha[key] = asistencia
+                    asistencias_abiertas[trabajador.trabajador_id] = asistencia
                 elif not asistencia.entrada_real:
-                    # Asistencia existe sin entrada (solo tenía salida)
                     asistencia = ImportacionRepository.actualizar_entrada(
                         db, asistencia, fecha_hora, turno
                     )
-                # Si ya tiene entrada → ignorar
 
                 asistencia_id = asistencia.asistencia_id
 
-            else:  # SALIDA (tipo == 2)
-                # Buscar asistencia abierta más reciente (sin salida)
-                # Maneja turno nocturno donde la salida puede ser del dia siguiente
-                asistencia = ImportacionRepository.buscar_asistencia_abierta(
-                    db, trabajador.trabajador_id, fecha_hora
-                )
-                if not asistencia:
-                    # Caso raro: salida sin entrada previa
-                    asistencia = ImportacionRepository.crear_asistencia(
-                        db,
-                        trabajador_id=trabajador.trabajador_id,
-                        fecha=fecha_hora,
-                        salida_real=fecha_hora
-                    )
-                else:
-                    # Registrar salida — respeta 'falta' si ya fue marcada
+            else:  # SALIDA
+                # Buscar asistencia abierta en caché (límite 2 días)
+                asistencia_abierta = asistencias_abiertas.get(trabajador.trabajador_id)
+                limite = (fecha_hora - __import__('datetime').timedelta(days=2)).date()
+
+                if asistencia_abierta and asistencia_abierta.fecha >= limite:
                     asistencia = ImportacionRepository.actualizar_salida_y_estado(
-                        db, asistencia, fecha_hora, turno
+                        db, asistencia_abierta, fecha_hora, turno
                     )
+                    # Ya no está abierta
+                    del asistencias_abiertas[trabajador.trabajador_id]
+                    asistencias_por_fecha[(trabajador.trabajador_id, asistencia.fecha)] = asistencia
+                else:
+                    key = (trabajador.trabajador_id, fecha_hora.date())
+                    asistencia_del_dia = asistencias_por_fecha.get(key)
+                    if asistencia_del_dia:
+                        # Ya existe cerrada para ese día — ignorar salida extra
+                        asistencia = asistencia_del_dia
+                    else:
+                        # Caso raro: salida sin entrada previa
+                        asistencia = ImportacionRepository.crear_asistencia(
+                            db,
+                            trabajador_id=trabajador.trabajador_id,
+                            fecha=fecha_hora, salida_real=fecha_hora
+                        )
+                        db.flush()
+                        asistencias_por_fecha[key] = asistencia
 
                 asistencia_id = asistencia.asistencia_id
 
-            # ─── E. Guardar registro raw ───────────────────────────────────
+            # ─── E. Guardar raw ───────────────────────────────────────────
             ImportacionRepository.crear_o_actualizar_raw(
-                db,
-                numero_registro=reg['numero_registro'],
-                numero_empleado_raw=numero_empleado_raw,
-                nombre_raw=reg['nombre_raw'],
-                tipo_asistencia=reg['tipo_asistencia'],
-                fecha_hora=fecha_hora,
-                resultado='procesado',
-                importacion_id=importacion.importacion_checador_id,
-                asistencia_id=asistencia_id
+                db, reg['numero_registro'], numero_empleado_raw,
+                reg['nombre_raw'], reg['tipo_asistencia'], fecha_hora,
+                'procesado', importacion.importacion_checador_id, asistencia_id
             )
-
-            existentes.add((numero_empleado_raw, fecha_hora))
-            lote_actual.add((numero_empleado_raw, fecha_hora))
+            insort(checadas_index.setdefault(numero_empleado_raw, []), fecha_hora)
             procesados += 1
-
             registros_resultado.append(RegistroRawItem(
                 numero_empleado_raw=numero_empleado_raw,
                 nombre_raw=reg['nombre_raw'],
-                evento='IN' if reg['tipo_asistencia'] == 1 else 'OUT',
-                fecha_hora=fecha_hora,
-                resultado='procesado'
+                evento=evento, fecha_hora=fecha_hora, resultado='procesado'
             ))
 
-        # 7. Actualizar contadores y commitear
+        # ─── 6. Un solo commit al final ───────────────────────────────────
         tiempo_proceso = round(time.time() - inicio, 2)
         ImportacionRepository.actualizar_contadores(
             db, importacion, procesados, duplicados, no_registrados, tiempo_proceso
@@ -277,3 +311,10 @@ class ImportacionService:
             "tiempo_proceso": importacion.tiempo_proceso,
             "registros": registros
         }
+
+
+def fecha_hora_no_existe(empleado: str, fecha_hora: datetime, index: dict[str, list]) -> bool:
+    """Verifica si la combinación empleado+fecha_hora ya existe en el índice."""
+    tiempos = index.get(empleado, [])
+    idx = bisect_left(tiempos, fecha_hora)
+    return not (idx < len(tiempos) and tiempos[idx] == fecha_hora)

@@ -16,10 +16,6 @@ from app.models.turno_model import Turno
 # ─────────────────────────────────────────
 
 def _minutos_tarde(entrada: datetime, hora_turno) -> int:
-    """
-    Calcula los minutos de retraso respecto al turno.
-    Valor negativo = llegó antes de la hora.
-    """
     entrada_mins = entrada.hour * 60 + entrada.minute
     turno_mins = hora_turno.hour * 60 + hora_turno.minute
     return entrada_mins - turno_mins
@@ -27,13 +23,10 @@ def _minutos_tarde(entrada: datetime, hora_turno) -> int:
 
 def _calcular_flags_entrada(minutos_tarde: int) -> tuple[int, str]:
     """
-    Aplica la política de tolerancia de la empresa:
-    - <= 15 min → puntual (dentro de tolerancia), tuvo_retardo = 0
+    Política de tolerancia:
+    - <= 15 min → puntual, tuvo_retardo = 0
     - 15 a 30 min → retardo, tuvo_retardo = 1
     - > 30 min → falta por tardanza, tuvo_retardo = 0
-
-    Retorna (tuvo_retardo, estado)
-    El estado es 'incompleta' en casos normales porque aún no hay salida.
     """
     if minutos_tarde <= 15:
         return 0, 'incompleta'
@@ -44,6 +37,104 @@ def _calcular_flags_entrada(minutos_tarde: int) -> tuple[int, str]:
 
 
 class ImportacionRepository:
+
+    # ─────────────────────────────────────────
+    # Carga masiva para caché en memoria
+    # ─────────────────────────────────────────
+
+    @staticmethod
+    def cargar_trabajadores(db: Session) -> dict[str, Trabajador]:
+        """
+        Carga todos los trabajadores activos en un dict.
+        Reemplaza N queries individuales por una sola.
+        """
+        trabajadores = (
+            db.query(Trabajador)
+            .filter(Trabajador.activo == 1, Trabajador.deleted_at.is_(None))
+            .all()
+        )
+        return {t.numero_empleado: t for t in trabajadores}
+
+    @staticmethod
+    def cargar_config_turnos(db: Session) -> tuple[dict, dict]:
+        """
+        Carga todos los turnos y turno_dia_semana en memoria.
+        Retorna:
+        - turnos_dict: {turno_id: Turno}
+        - tds_por_trabajador: {trabajador_id: [TurnoDiaSemana]}
+        """
+        turnos = db.query(Turno).all()
+        turnos_dict = {t.turno_id: t for t in turnos}
+
+        tds_all = (
+            db.query(TurnoDiaSemana)
+            .filter(TurnoDiaSemana.deleted_at.is_(None))
+            .all()
+        )
+        tds_por_trabajador: dict[int, list] = {}
+        for tds in tds_all:
+            if tds.trabajador_id not in tds_por_trabajador:
+                tds_por_trabajador[tds.trabajador_id] = []
+            tds_por_trabajador[tds.trabajador_id].append(tds)
+
+        return turnos_dict, tds_por_trabajador
+
+    @staticmethod
+    def cargar_asistencias_abiertas(db: Session) -> dict[int, Asistencia]:
+        """
+        Carga las asistencias sin salida más recientes por trabajador.
+        {trabajador_id: Asistencia}
+        """
+        asistencias = (
+            db.query(Asistencia)
+            .filter(
+                Asistencia.salida_real.is_(None),
+                Asistencia.deleted_at.is_(None)
+            )
+            .order_by(Asistencia.fecha.asc())
+            .all()
+        )
+        # Quedarse con la más reciente por trabajador
+        result: dict[int, Asistencia] = {}
+        for a in asistencias:
+            result[a.trabajador_id] = a  # el último sobrescribe (más reciente por orden asc)
+        return result
+
+    @staticmethod
+    def cargar_asistencias_por_fecha(db: Session) -> dict[tuple, Asistencia]:
+        """
+        Carga todas las asistencias en un dict.
+        {(trabajador_id, fecha): Asistencia}
+        """
+        asistencias = (
+            db.query(Asistencia)
+            .filter(Asistencia.deleted_at.is_(None))
+            .all()
+        )
+        return {(a.trabajador_id, a.fecha): a for a in asistencias}
+
+    @staticmethod
+    def cargar_checadas_existentes(db: Session) -> dict[str, list]:
+        """
+        Carga (empleado → [datetimes]) de checadas ya procesadas o duplicadas.
+        Excluye 'empleado_no_encontrado' para permitir reintentos.
+        Retorna dict indexado para búsqueda eficiente de duplicados.
+        """
+        from bisect import insort
+        resultados = (
+            db.query(
+                RegistroChecadorRaw.numero_empleado_raw,
+                RegistroChecadorRaw.fecha_hora
+            )
+            .filter(RegistroChecadorRaw.resultado.in_(['procesado', 'duplicado']))
+            .all()
+        )
+        index: dict[str, list] = {}
+        for emp, fh in resultados:
+            if emp not in index:
+                index[emp] = []
+            insort(index[emp], fh)
+        return index
 
     # ─────────────────────────────────────────
     # Importacion checador
@@ -76,7 +167,6 @@ class ImportacionRepository:
         importacion.duplicados_descartados = duplicados
         importacion.no_registrados = no_registrados
         importacion.tiempo_proceso = tiempo_proceso
-        db.flush()
 
     @staticmethod
     def listar_historial(db: Session, page: int = 1, per_page: int = 20):
@@ -104,47 +194,6 @@ class ImportacionRepository:
         )
 
     # ─────────────────────────────────────────
-    # Deduplicacion
-    # ─────────────────────────────────────────
-
-    @staticmethod
-    def obtener_checadas_existentes(db: Session) -> set[tuple]:
-        """
-        Retorna combinaciones (empleado, fecha_hora) ya procesadas o duplicadas.
-        Los 'empleado_no_encontrado' se EXCLUYEN para poder reintentarlos
-        despues de que el administrador registre al trabajador.
-        """
-        resultados = db.query(
-            RegistroChecadorRaw.numero_empleado_raw,
-            RegistroChecadorRaw.fecha_hora
-        ).filter(
-            RegistroChecadorRaw.resultado.in_(['procesado', 'duplicado'])
-        ).all()
-        return {(r.numero_empleado_raw, r.fecha_hora) for r in resultados}
-
-    @staticmethod
-    def existe_checada_cercana(
-        db: Session,
-        numero_empleado_raw: str,
-        fecha_hora: datetime,
-        segundos: int = 30
-    ) -> bool:
-        """
-        Verifica si existe una checada PROCESADA del mismo empleado
-        dentro de los N segundos. Solo revisa 'procesado' para no
-        bloquear reintentos de 'empleado_no_encontrado'.
-        """
-        desde = fecha_hora - timedelta(seconds=segundos)
-        hasta = fecha_hora + timedelta(seconds=segundos)
-
-        return db.query(RegistroChecadorRaw).filter(
-            RegistroChecadorRaw.numero_empleado_raw == numero_empleado_raw,
-            RegistroChecadorRaw.fecha_hora >= desde,
-            RegistroChecadorRaw.fecha_hora <= hasta,
-            RegistroChecadorRaw.resultado == 'procesado'
-        ).first() is not None
-
-    # ─────────────────────────────────────────
     # Registro raw
     # ─────────────────────────────────────────
 
@@ -169,33 +218,6 @@ class ImportacionRepository:
     ) -> RegistroChecadorRaw:
         raw.resultado = resultado
         raw.asistencia_id = asistencia_id
-        db.flush()
-        return raw
-
-    @staticmethod
-    def crear_registro_raw(
-        db: Session,
-        numero_registro: str,
-        numero_empleado_raw: str,
-        nombre_raw: Optional[str],
-        tipo_asistencia: int,
-        fecha_hora: datetime,
-        resultado: str,
-        importacion_id: int,
-        asistencia_id: Optional[int] = None
-    ) -> RegistroChecadorRaw:
-        raw = RegistroChecadorRaw(
-            numero_registro=numero_registro,
-            numero_empleado_raw=numero_empleado_raw,
-            nombre_raw=nombre_raw,
-            tipo_asistencia=tipo_asistencia,
-            fecha_hora=fecha_hora,
-            resultado=resultado,
-            importacion_id=importacion_id,
-            asistencia_id=asistencia_id
-        )
-        db.add(raw)
-        db.flush()
         return raw
 
     @staticmethod
@@ -210,11 +232,6 @@ class ImportacionRepository:
         importacion_id: int,
         asistencia_id: Optional[int] = None
     ) -> RegistroChecadorRaw:
-        """
-        Inserta el raw si es nuevo.
-        Si ya existe con 'empleado_no_encontrado', lo actualiza.
-        Evita UniqueViolation al reimportar archivos acumulativos.
-        """
         existente = ImportacionRepository.buscar_raw_no_encontrado(
             db, numero_empleado_raw, fecha_hora
         )
@@ -222,132 +239,22 @@ class ImportacionRepository:
             return ImportacionRepository.actualizar_raw_resultado(
                 db, existente, resultado, asistencia_id
             )
-        return ImportacionRepository.crear_registro_raw(
-            db, numero_registro, numero_empleado_raw, nombre_raw,
-            tipo_asistencia, fecha_hora, resultado, importacion_id, asistencia_id
+        raw = RegistroChecadorRaw(
+            numero_registro=numero_registro,
+            numero_empleado_raw=numero_empleado_raw,
+            nombre_raw=nombre_raw,
+            tipo_asistencia=tipo_asistencia,
+            fecha_hora=fecha_hora,
+            resultado=resultado,
+            importacion_id=importacion_id,
+            asistencia_id=asistencia_id
         )
-
-    # ─────────────────────────────────────────
-    # Trabajador
-    # ─────────────────────────────────────────
-
-    @staticmethod
-    def buscar_trabajador(db: Session, numero_empleado: str) -> Optional[Trabajador]:
-        return (
-            db.query(Trabajador)
-            .filter(
-                Trabajador.numero_empleado == numero_empleado,
-                Trabajador.activo == 1,
-                Trabajador.deleted_at.is_(None)
-            )
-            .first()
-        )
-
-    # ─────────────────────────────────────────
-    # Turno
-    # ─────────────────────────────────────────
-
-    @staticmethod
-    def obtener_turno(db: Session, trabajador_id: int, fecha: datetime) -> Optional[Turno]:
-        """
-        Obtiene el turno del trabajador para una fecha dada.
-        Prioridad: excepcion del dia > turno default.
-        Respeta el rango fecha_inicio / fecha_fin.
-        """
-        from app.modules.importacion_checador.utils import obtener_dia_semana
-        dia_semana = obtener_dia_semana(fecha)
-        fecha_date = fecha.date()
-
-        excepcion = (
-            db.query(TurnoDiaSemana)
-            .filter(
-                TurnoDiaSemana.trabajador_id == trabajador_id,
-                TurnoDiaSemana.dia_semana == dia_semana,
-                TurnoDiaSemana.es_default == 0,
-                TurnoDiaSemana.fecha_inicio <= fecha_date,
-                or_(
-                    TurnoDiaSemana.fecha_fin.is_(None),
-                    TurnoDiaSemana.fecha_fin >= fecha_date
-                ),
-                TurnoDiaSemana.deleted_at.is_(None)
-            )
-            .first()
-        )
-
-        turno_id = None
-        if excepcion:
-            turno_id = excepcion.turno_id
-        else:
-            default = (
-                db.query(TurnoDiaSemana)
-                .filter(
-                    TurnoDiaSemana.trabajador_id == trabajador_id,
-                    TurnoDiaSemana.es_default == 1,
-                    TurnoDiaSemana.fecha_inicio <= fecha_date,
-                    or_(
-                        TurnoDiaSemana.fecha_fin.is_(None),
-                        TurnoDiaSemana.fecha_fin >= fecha_date
-                    ),
-                    TurnoDiaSemana.deleted_at.is_(None)
-                )
-                .first()
-            )
-            if default:
-                turno_id = default.turno_id
-
-        if not turno_id:
-            return None
-
-        return db.query(Turno).filter(Turno.turno_id == turno_id).first()
+        db.add(raw)
+        return raw
 
     # ─────────────────────────────────────────
     # Asistencia
     # ─────────────────────────────────────────
-
-    @staticmethod
-    def buscar_asistencia_por_fecha(
-        db: Session, trabajador_id: int, fecha: datetime
-    ) -> Optional[Asistencia]:
-        return (
-            db.query(Asistencia)
-            .filter(
-                Asistencia.trabajador_id == trabajador_id,
-                Asistencia.fecha == fecha.date(),
-                Asistencia.deleted_at.is_(None)
-            )
-            .first()
-        )
-
-    @staticmethod
-    def buscar_asistencia_abierta(
-        db: Session,
-        trabajador_id: int,
-        fecha_hora: datetime
-    ) -> Optional[Asistencia]:
-        """
-        Busca la asistencia mas reciente sin salida_real dentro de
-        los ultimos 2 dias respecto a la checada actual.
-
-        El limite de 2 dias cubre cualquier turno nocturno real
-        (entrada lunes noche, salida martes madrugada) y evita
-        que asistencias antiguas sin cerrar reciban salidas incorrectas.
-
-        No afecta al administrador que importa con dias de retraso:
-        los registros se procesan en orden cronologico del archivo,
-        por lo que cada entrada siempre precede a su salida.
-        """
-        limite = (fecha_hora - timedelta(days=2)).date()
-        return (
-            db.query(Asistencia)
-            .filter(
-                Asistencia.trabajador_id == trabajador_id,
-                Asistencia.salida_real.is_(None),
-                Asistencia.fecha >= limite,
-                Asistencia.deleted_at.is_(None)
-            )
-            .order_by(Asistencia.fecha.desc())
-            .first()
-        )
 
     @staticmethod
     def crear_asistencia(
@@ -358,13 +265,6 @@ class ImportacionRepository:
         entrada_real: Optional[datetime] = None,
         salida_real: Optional[datetime] = None
     ) -> Asistencia:
-        """
-        Crea una asistencia calculando tuvo_retardo y estado
-        según la política de tolerancia:
-        - <= 15 min tarde → puntual
-        - 15 a 30 min → retardo
-        - > 30 min → falta por tardanza
-        """
         tuvo_retardo = 0
         estado = 'incompleta'
 
@@ -382,7 +282,6 @@ class ImportacionRepository:
             salio_antes=0
         )
         db.add(asistencia)
-        db.flush()
         return asistencia
 
     @staticmethod
@@ -392,18 +291,12 @@ class ImportacionRepository:
         entrada_real: datetime,
         turno: Optional[Turno] = None
     ) -> Asistencia:
-        """
-        Actualiza la entrada y recalcula tuvo_retardo y estado.
-        """
         asistencia.entrada_real = entrada_real
-
         if turno and turno.hora_entrada:
             mins = _minutos_tarde(entrada_real, turno.hora_entrada)
             tuvo_retardo, estado = _calcular_flags_entrada(mins)
             asistencia.tuvo_retardo = tuvo_retardo
             asistencia.estado = estado
-
-        db.flush()
         return asistencia
 
     @staticmethod
@@ -413,24 +306,9 @@ class ImportacionRepository:
         salida_real: datetime,
         turno: Optional[Turno] = None
     ) -> Asistencia:
-        """
-        Registra la salida y calcula salio_antes.
-
-        Si el estado ya es 'falta' (por tardanza > 30 min),
-        se conserva — la salida no rehabilita una falta.
-
-        Solo se actualiza a 'puntual' si el estado era 'incompleta'.
-        """
         asistencia.salida_real = salida_real
-
-        # No sobreescribir falta por tardanza
         if asistencia.estado != 'falta':
             asistencia.estado = 'puntual'
-
-        # Calcular salio_antes
         if turno and turno.hora_salida:
-            hora_salida_real = salida_real.time()
-            asistencia.salio_antes = 1 if hora_salida_real < turno.hora_salida else 0
-
-        db.flush()
+            asistencia.salio_antes = 1 if salida_real.time() < turno.hora_salida else 0
         return asistencia
