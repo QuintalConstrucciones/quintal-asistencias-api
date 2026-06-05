@@ -87,7 +87,6 @@ class IncidenciaService:
         # 6. Actualizar el usuario que autoriza / modifica la incidencia
         incidencia.usuario_sistema_id = current_user_id
             
-        # 7. Guardar cambios en la base de datos
         try:
             db.commit()
             db.refresh(incidencia)
@@ -98,3 +97,57 @@ class IncidenciaService:
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail=f"Error interno al actualizar la incidencia en la base de datos: {str(e)}"
             )
+
+    @staticmethod
+    def list_incidencias(
+        db: Session,
+        buscar: str = None,
+        tipo: str = None,
+        page: int = 1
+    ):
+        """
+        Obtiene la lista paginada y filtrada de incidencias con la información formateada.
+        """
+        from app.schemas.incidencia_schema import IncidenciaListResponse, IncidenciaListItem
+        from typing import Optional
+
+        per_page = 5
+        data, total = IncidenciaRepository.list_incidencias(
+            db=db,
+            buscar=buscar,
+            tipo=tipo,
+            page=page,
+            per_page=per_page
+        )
+
+        items = []
+        for inc in data:
+            trabajador = inc.asistencia.trabajador
+            apellidos = []
+            if trabajador.apellido_paterno:
+                apellidos.append(trabajador.apellido_paterno)
+            if trabajador.apellido_materno:
+                apellidos.append(trabajador.apellido_materno)
+
+            nombre_completo = trabajador.nombre
+            if apellidos:
+                nombre_completo += " " + " ".join(apellidos)
+
+            items.append(IncidenciaListItem(
+                folio=inc.folio,
+                numero_empleado=trabajador.numero_empleado,
+                trabajador=nombre_completo.strip(),
+                tipo=inc.tipo,
+                fecha=inc.asistencia.fecha.strftime("%Y-%m-%d"),
+                observaciones=inc.observaciones,
+                registrada_por=inc.usuario.nombre if inc.usuario else "Desconocido",
+                created_at=inc.created_at.strftime("%Y-%m-%d %H:%M:%S")
+            ))
+
+        return IncidenciaListResponse(
+            total=total,
+            page=page,
+            per_page=per_page,
+            data=items
+        )
+

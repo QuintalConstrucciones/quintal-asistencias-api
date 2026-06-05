@@ -1,9 +1,9 @@
-from fastapi import APIRouter, Depends, status, HTTPException
+from fastapi import APIRouter, Depends, status, HTTPException, Query
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.dependencies import get_current_user
 from app.models.usuario_sistema_model import UsuarioSistema
-from app.schemas.incidencia_schema import IncidenciaCreate, IncidenciaResponse, IncidenciaUpdate
+from app.schemas.incidencia_schema import IncidenciaCreate, IncidenciaResponse, IncidenciaUpdate, IncidenciaListResponse
 from app.modules.incidencia.service import IncidenciaService
 
 router = APIRouter(prefix="/incidencias", tags=["Incidencias"])
@@ -55,4 +55,25 @@ def update_incidencia(
             detail=f"La incidencia con folio '{id}' no existe en la base de datos."
         )
     return incidencia_actualizada
+
+
+@router.get("", response_model=IncidenciaListResponse, status_code=status.HTTP_200_OK)
+def listar_incidencias(
+    buscar: str = Query(None, description="Filtra por nombre o número de empleado"),
+    tipo: str = Query(None, description="Filtra por el enum de tipo de incidencia"),
+    page: int = Query(1, ge=1, description="Número de página para la paginación"),
+    db: Session = Depends(get_db),
+    current_user: UsuarioSistema = Depends(get_current_user)
+):
+    """
+    Listar incidencias registradas con soporte de filtros por término de búsqueda (nombre o número de empleado),
+    tipo de incidencia y paginación.
+    """
+    return IncidenciaService.list_incidencias(
+        db=db,
+        buscar=buscar,
+        tipo=tipo,
+        page=page
+    )
+
 

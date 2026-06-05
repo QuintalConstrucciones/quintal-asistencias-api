@@ -23,3 +23,25 @@ class IncidenciaUpdate(BaseModel):
     class Config:
         from_attributes = True
 
+
+class IncidenciaListItem(BaseModel):
+    folio: str
+    numero_empleado: str
+    trabajador: str
+    tipo: str
+    fecha: str
+    observaciones: Optional[str] = None
+    registrada_por: str
+    created_at: str
+
+    class Config:
+        from_attributes = True
+
+
+class IncidenciaListResponse(BaseModel):
+    total: int
+    page: int
+    per_page: int
+    data: list[IncidenciaListItem]
+
+
