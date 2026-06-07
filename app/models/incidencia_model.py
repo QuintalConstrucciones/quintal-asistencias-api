@@ -13,7 +13,7 @@ class Incidencia(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
     deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
-    usuario_sistema_id: Mapped[int] = mapped_column(Integer, ForeignKey("usuario_sistema.usuario_sistema_id"), nullable=False)
+    usuario_sistema_id: Mapped[int] = mapped_column("usuario_sistema", Integer, ForeignKey("usuario_sistema.usuario_sistema_id"), nullable=False)
     asistencia_id: Mapped[int] = mapped_column(Integer, ForeignKey("asistencia.asistencia_id"), nullable=False)
 
     # Relaciones
