@@ -53,14 +53,13 @@ async def importar_txt(
 
 @router.get("/historial", response_model=ImportacionHistorialResponse)
 def obtener_historial(
-    page: int = Query(1, ge=1),
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user)
 ):
     """
     Lista el historial de importaciones realizadas.
     """
-    return ImportacionService.obtener_historial(db, page)
+    return ImportacionService.obtener_historial(db)
 
 
 @router.get("/{importacion_id}")

@@ -266,22 +266,26 @@ class ImportacionService:
         )
 
     @staticmethod
-    def obtener_historial(db: Session, page: int = 1) -> ImportacionHistorialResponse:
-        total, data = ImportacionRepository.listar_historial(db, page)
+    def obtener_historial(db: Session) -> ImportacionHistorialResponse:
+        total, data = ImportacionRepository.listar_historial(db)
         items = [
             ImportacionHistorialItem(
-                importacion_id=imp.importacion_checador_id,
-                fecha_importacion=imp.fecha_importacion,
+                id=imp.importacion_checador_id,
+                fecha_importacion=imp.fecha_importacion.strftime("%Y-%m-%d %H:%M:%S"),
                 ruta=imp.ruta,
                 importado_por=imp.usuario.nombre if imp.usuario else 'Desconocido',
                 registros_procesados=imp.registros_procesados,
-                duplicados_descartados=imp.duplicados_descartados,
-                no_registrados=imp.no_registrados,
-                tiempo_proceso=imp.tiempo_proceso
+                errores=imp.no_registrados,
+                estado="completado"
             )
             for imp in data
         ]
-        return ImportacionHistorialResponse(total=total, data=items)
+        return ImportacionHistorialResponse(
+            total=total,
+            page=1,
+            per_page=10,
+            data=items
+        )
 
     @staticmethod
     def obtener_detalle(db: Session, importacion_id: int) -> dict:
