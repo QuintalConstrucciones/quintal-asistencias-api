@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 from starlette import status
 from starlette.exceptions import HTTPException
 from app.modules.trabajador.repository import TrabajadorRepository
-from app.schemas.trabajador_schema import TrabajadorAsistenciaHistorialResponse, TrabajadorAsistenciaItem, TrabajadorIncidenciasResponse, TrabajadorIncidenciaItem
+from app.schemas.trabajador_schema import TrabajadorAsistenciaHistorialResponse, TrabajadorAsistenciaItem, TrabajadorIncidenciasResponse, TrabajadorIncidenciaItem, TrabajadorBajaResponse
 
 class TrabajadorService:
     @staticmethod
@@ -101,4 +101,37 @@ class TrabajadorService:
         return TrabajadorIncidenciasResponse(
             total=total,
             data=data_items
+        )
+
+    @staticmethod
+    def dar_de_baja(db: Session, trabajador_id: int) -> TrabajadorBajaResponse:
+        """
+        Realiza la baja lógica (soft delete) de un trabajador.
+        Valida que el trabajador exista y esté activo.
+        """
+        # 1. Validar que el trabajador exista
+        trabajador = TrabajadorRepository.get_by_id(db, trabajador_id)
+        if not trabajador:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Trabajador no encontrado"
+            )
+
+        # 2. Ejecutar soft delete en repositorio
+        trabajador_desactivado = TrabajadorRepository.soft_delete(db, trabajador)
+
+        # 3. Construir nombre completo
+        apellidos = []
+        if trabajador_desactivado.apellido_paterno:
+            apellidos.append(trabajador_desactivado.apellido_paterno)
+        if trabajador_desactivado.apellido_materno:
+            apellidos.append(trabajador_desactivado.apellido_materno)
+        
+        nombre_completo = trabajador_desactivado.nombre
+        if apellidos:
+            nombre_completo += " " + " ".join(apellidos)
+
+        return TrabajadorBajaResponse(
+            numero_empleado=trabajador_desactivado.numero_empleado,
+            nombre_completo=nombre_completo.strip()
         )

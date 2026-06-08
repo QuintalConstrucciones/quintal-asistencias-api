@@ -29,3 +29,10 @@ class TrabajadorIncidenciaItem(BaseModel):
 class TrabajadorIncidenciasResponse(BaseModel):
     total: int = Field(..., description="Total de incidencias del trabajador")
     data: List[TrabajadorIncidenciaItem] = Field(..., description="Listado de incidencias de la página actual")
+
+class TrabajadorBajaResponse(BaseModel):
+    numero_empleado: str = Field(..., description="Número de empleado del trabajador dado de baja")
+    nombre_completo: str = Field(..., description="Nombre completo del trabajador dado de baja")
+
+    class Config:
+        from_attributes = True

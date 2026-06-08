@@ -80,6 +80,19 @@ def setup_database():
     db.add(trabajador)
     db.commit()
 
+    # Insertar segundo trabajador de prueba para dar de baja
+    trabajador_baja = Trabajador(
+        trabajador_id=2,
+        numero_empleado="EMP-002",
+        nombre="María",
+        apellido_paterno="Sánchez",
+        apellido_materno="Gómez",
+        activo=1,
+        categoria_id=1
+    )
+    db.add(trabajador_baja)
+    db.commit()
+
     # Insertar asistencias de prueba
     asistencias = [
         Asistencia(
@@ -252,5 +265,31 @@ def test_get_incidencias_not_found():
     client = TestClient(app)
     # ID de trabajador inexistente
     response = client.get("/trabajadores/999/incidencias")
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Trabajador no encontrado"
+
+# --- Pruebas para dar de baja trabajador ---
+
+def test_dar_de_baja_success():
+    client = TestClient(app)
+    # Dar de baja al trabajador 2
+    response = client.delete("/trabajadores/2")
+    assert response.status_code == 200
+    res_data = response.json()
+    assert res_data["numero_empleado"] == "EMP-002"
+    assert res_data["nombre_completo"] == "María Sánchez Gómez"
+
+    # Verificar que al intentar consultarlo de nuevo, ya no existe (baja lógica)
+    response_get = client.get("/trabajadores/2/asistencia")
+    assert response_get.status_code == 404
+
+    # Intentar darlo de baja de nuevo debería retornar 404 (ya que get_by_id no lo encuentra)
+    response_delete_again = client.delete("/trabajadores/2")
+    assert response_delete_again.status_code == 404
+
+def test_dar_de_baja_not_found():
+    client = TestClient(app)
+    # Intentar dar de baja a un trabajador inexistente
+    response = client.delete("/trabajadores/999")
     assert response.status_code == 404
     assert response.json()["detail"] == "Trabajador no encontrado"

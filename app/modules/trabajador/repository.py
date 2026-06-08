@@ -62,3 +62,15 @@ class TrabajadorRepository:
         offset = (page - 1) * per_page
         resultados = query.order_by(Asistencia.fecha.desc()).offset(offset).limit(per_page).all()
         return resultados, total
+
+    @staticmethod
+    def soft_delete(db: Session, trabajador: Trabajador) -> Trabajador:
+        """
+        Realiza la baja lógica (soft delete) del trabajador de forma persistida.
+        """
+        from datetime import datetime
+        trabajador.activo = 0
+        trabajador.deleted_at = datetime.utcnow()
+        db.commit()
+        db.refresh(trabajador)
+        return trabajador
