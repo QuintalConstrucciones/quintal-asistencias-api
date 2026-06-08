@@ -1,11 +1,82 @@
 # Lógica de negocio / servicio para trabajador
 from sqlalchemy.orm import Session
+from typing import Optional
 from starlette import status
 from starlette.exceptions import HTTPException
 from app.modules.trabajador.repository import TrabajadorRepository
-from app.schemas.trabajador_schema import TrabajadorAsistenciaHistorialResponse, TrabajadorAsistenciaItem, TrabajadorIncidenciasResponse, TrabajadorIncidenciaItem, TrabajadorBajaResponse
+from app.schemas.trabajador_schema import (
+    TrabajadorListItem, TrabajadorListResponse,
+    TrabajadorAsistenciaHistorialResponse, TrabajadorAsistenciaItem,
+    TrabajadorIncidenciasResponse, TrabajadorIncidenciaItem,
+    TrabajadorBajaResponse
+)
 
 class TrabajadorService:
+    @staticmethod
+    def listar_trabajadores(
+        db: Session,
+        buscar: Optional[str],
+        categoria_id: Optional[int],
+        turno_id: Optional[int],
+        activo: Optional[int],
+        page: int,
+        per_page: int
+    ) -> TrabajadorListResponse:
+        """
+        Lista trabajadores con filtros opcionales de búsqueda, categoría, turno y estado.
+        Por defecto solo retorna trabajadores activos.
+        """
+        resultados, total = TrabajadorRepository.get_trabajadores_paginated(
+            db=db,
+            buscar=buscar,
+            categoria_id=categoria_id,
+            turno_id=turno_id,
+            activo=activo,
+            page=page,
+            per_page=per_page
+        )
+
+        data_items = []
+        for trabajador, categoria, turno in resultados:
+            # Nombre completo
+            partes = [trabajador.nombre]
+            if trabajador.apellido_paterno:
+                partes.append(trabajador.apellido_paterno)
+            if trabajador.apellido_materno:
+                partes.append(trabajador.apellido_materno)
+            nombre_completo = " ".join(partes)
+
+            # Horario del turno
+            turno_horario = None
+            turno_nombre = None
+            if turno:
+                turno_nombre = turno.nombre
+                if turno.hora_entrada and turno.hora_salida:
+                    turno_horario = (
+                        f"{turno.hora_entrada.strftime('%H:%M')} - "
+                        f"{turno.hora_salida.strftime('%H:%M')}"
+                    )
+
+            data_items.append(TrabajadorListItem(
+                trabajador_id=trabajador.trabajador_id,
+                numero_empleado=trabajador.numero_empleado,
+                nombre=nombre_completo,
+                curp=trabajador.curp,
+                nss=trabajador.nss,
+                categoria=categoria.nombre,
+                turno_nombre=turno_nombre,
+                turno_horario=turno_horario,
+                activo=trabajador.activo
+            ))
+
+        return TrabajadorListResponse(
+            total=total,
+            page=page,
+            per_page=per_page,
+            data=data_items
+        )
+
+
     @staticmethod
     def get_asistencia_historial(
         db: Session,

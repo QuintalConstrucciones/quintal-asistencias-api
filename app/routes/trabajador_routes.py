@@ -1,12 +1,47 @@
 # Rutas / Endpoints de FastAPI para trabajador
+from typing import Optional
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.dependencies import get_current_user
-from app.schemas.trabajador_schema import TrabajadorAsistenciaHistorialResponse, TrabajadorIncidenciasResponse, TrabajadorBajaResponse
+from app.schemas.trabajador_schema import (
+    TrabajadorListResponse,
+    TrabajadorAsistenciaHistorialResponse,
+    TrabajadorIncidenciasResponse,
+    TrabajadorBajaResponse
+)
 from app.modules.trabajador.service import TrabajadorService
 
 router = APIRouter(prefix="/trabajadores", tags=["Trabajadores"])
+
+@router.get("", response_model=TrabajadorListResponse)
+def listar_trabajadores(
+    buscar: Optional[str] = Query(None, description="Buscar por nombre o número de empleado"),
+    categoria_id: Optional[int] = Query(None, description="Filtrar por ID de categoría"),
+    turno_id: Optional[int] = Query(None, description="Filtrar por ID de turno"),
+    activo: Optional[int] = Query(None, description="Estado del trabajador (1=activo, 0=inactivo). Por defecto solo activos"),
+    page: int = Query(1, ge=1, description="Número de página"),
+    per_page: int = Query(40, ge=1, le=100, description="Registros por página"),
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user)
+):
+    """
+    Lista trabajadores con filtros opcionales.
+    - **buscar**: filtra por nombre (nombre + apellidos) o número de empleado.
+    - **categoria_id**: filtra por categoría.
+    - **turno_id**: filtra por turno general asignado.
+    - **activo**: 1 = activos, 0 = inactivos. Si no se envía, retorna solo activos.
+    """
+    return TrabajadorService.listar_trabajadores(
+        db=db,
+        buscar=buscar,
+        categoria_id=categoria_id,
+        turno_id=turno_id,
+        activo=activo,
+        page=page,
+        per_page=per_page
+    )
+
 
 @router.get("/{id}/asistencia", response_model=TrabajadorAsistenciaHistorialResponse)
 def get_asistencia_historial(

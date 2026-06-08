@@ -2,6 +2,28 @@
 from pydantic import BaseModel, Field
 from typing import List, Optional
 
+# ── Listar trabajadores ──────────────────────────────────────────────────────
+
+class TrabajadorListItem(BaseModel):
+    trabajador_id: int = Field(..., description="ID del trabajador")
+    numero_empleado: str = Field(..., description="Número de empleado")
+    nombre: str = Field(..., description="Nombre completo del trabajador")
+    curp: Optional[str] = Field(None, description="CURP del trabajador")
+    nss: Optional[str] = Field(None, description="Número de Seguridad Social")
+    categoria: str = Field(..., description="Nombre de la categoría")
+    turno_nombre: Optional[str] = Field(None, description="Nombre del turno asignado")
+    turno_horario: Optional[str] = Field(None, description="Horario del turno (HH:MM - HH:MM)")
+    activo: int = Field(..., description="Estado del trabajador (1=activo, 0=inactivo)")
+
+    class Config:
+        from_attributes = True
+
+class TrabajadorListResponse(BaseModel):
+    total: int = Field(..., description="Total de registros filtrados")
+    page: int = Field(..., description="Página actual")
+    per_page: int = Field(..., description="Registros por página")
+    data: List[TrabajadorListItem] = Field(..., description="Listado de trabajadores")
+
 class TrabajadorAsistenciaItem(BaseModel):
     fecha: str = Field(..., description="Fecha de la asistencia (YYYY-MM-DD)")
     entrada_real: Optional[str] = Field(None, description="Hora de entrada real (HH:MM)")
