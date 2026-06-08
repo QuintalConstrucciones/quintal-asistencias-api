@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 from typing import Tuple, List
 from app.models.trabajador_model import Trabajador
 from app.models.asistencia_model import Asistencia
+from app.models.incidencia_model import Incidencia
 
 class TrabajadorRepository:
     @staticmethod
@@ -31,6 +32,30 @@ class TrabajadorRepository:
         """
         query = db.query(Asistencia).filter(
             Asistencia.trabajador_id == trabajador_id,
+            Asistencia.deleted_at.is_(None)
+        )
+        total = query.count()
+        offset = (page - 1) * per_page
+        resultados = query.order_by(Asistencia.fecha.desc()).offset(offset).limit(per_page).all()
+        return resultados, total
+
+    @staticmethod
+    def get_incidencias_paginated(
+        db: Session,
+        trabajador_id: int,
+        page: int,
+        per_page: int
+    ) -> Tuple[List[Incidencia], int]:
+        """
+        Obtiene las incidencias de un trabajador uniendo la tabla Incidencia con Asistencia,
+        ordenado por fecha de asistencia de forma descendente y paginado.
+        """
+        query = db.query(Incidencia).join(
+            Asistencia,
+            Incidencia.asistencia_id == Asistencia.asistencia_id
+        ).filter(
+            Asistencia.trabajador_id == trabajador_id,
+            Incidencia.deleted_at.is_(None),
             Asistencia.deleted_at.is_(None)
         )
         total = query.count()

@@ -16,3 +16,16 @@ class TrabajadorAsistenciaItem(BaseModel):
 class TrabajadorAsistenciaHistorialResponse(BaseModel):
     total: int = Field(..., description="Total de registros de asistencia")
     data: List[TrabajadorAsistenciaItem] = Field(..., description="Listado de asistencias de la página actual")
+
+class TrabajadorIncidenciaItem(BaseModel):
+    folio: str = Field(..., description="Folio único de la incidencia")
+    tipo: str = Field(..., description="Tipo de la incidencia")
+    fecha: str = Field(..., description="Fecha de la incidencia / asistencia relacionada (YYYY-MM-DD)")
+    observaciones: Optional[str] = Field(None, description="Observaciones de la incidencia")
+
+    class Config:
+        from_attributes = True
+
+class TrabajadorIncidenciasResponse(BaseModel):
+    total: int = Field(..., description="Total de incidencias del trabajador")
+    data: List[TrabajadorIncidenciaItem] = Field(..., description="Listado de incidencias de la página actual")
