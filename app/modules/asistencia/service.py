@@ -42,21 +42,11 @@ class AsistenciaService:
                 horario = f"{turno.hora_entrada.strftime('%H:%M')} - {turno.hora_salida.strftime('%H:%M')}"
 
             # 2. Formatear entrada y salida reales y mapear campos de asistencia
-            entrada_real = None
-            salida_real = None
-            if asistencia:
-                if asistencia.entrada_real:
-                    entrada_real = asistencia.entrada_real.strftime("%H:%M")
-                if asistencia.salida_real:
-                    salida_real = asistencia.salida_real.strftime("%H:%M")
-                estado_item = asistencia.estado
-                tuvo_retardo = asistencia.tuvo_retardo
-                salio_antes = asistencia.salio_antes
-            else:
-                # Si no hay registro de asistencia, su estado por defecto es 'falta'
-                estado_item = "falta"
-                tuvo_retardo = 0
-                salio_antes = 0
+            entrada_real = asistencia.entrada_real.strftime("%H:%M") if asistencia.entrada_real else None
+            salida_real = asistencia.salida_real.strftime("%H:%M") if asistencia.salida_real else None
+            estado_item = asistencia.estado
+            tuvo_retardo = asistencia.tuvo_retardo
+            salio_antes = asistencia.salio_antes
 
             # 3. Construir nombre completo (nombre + apellidos)
             apellidos = []

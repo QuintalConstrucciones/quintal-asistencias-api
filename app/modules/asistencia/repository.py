@@ -1,5 +1,5 @@
 from sqlalchemy.orm import Session
-from sqlalchemy import and_, or_
+from sqlalchemy import and_
 from datetime import date
 from typing import List, Tuple, Optional
 from app.models.trabajador_model import Trabajador
@@ -24,8 +24,8 @@ class AsistenciaRepository:
         aplicando filtros de estado, categoría, término de búsqueda y paginación.
         Retorna una tupla (resultados, total_registros).
         """
-        # Consulta base con outerjoin a Asistencia y join a Categoria
-        query = db.query(Trabajador, Asistencia).outerjoin(
+        # Consulta base: solo trabajadores con registro de asistencia en la fecha dada
+        query = db.query(Trabajador, Asistencia).join(
             Asistencia,
             and_(
                 Asistencia.trabajador_id == Trabajador.trabajador_id,
@@ -61,17 +61,7 @@ class AsistenciaRepository:
 
         # Filtro de estado de asistencia
         if estado and estado.lower() != "todos":
-            if estado.lower() == "falta":
-                # 'falta' incluye tanto asistencias registradas como 'falta'
-                # como la ausencia de registro (asistencia_id es NULL)
-                query = query.filter(
-                    or_(
-                        Asistencia.estado == "falta",
-                        Asistencia.asistencia_id.is_(None)
-                    )
-                )
-            else:
-                query = query.filter(Asistencia.estado == estado)
+            query = query.filter(Asistencia.estado == estado)
 
         # Contar total de registros filtrados
         total = query.count()
