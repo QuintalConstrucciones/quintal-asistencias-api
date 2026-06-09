@@ -10,6 +10,7 @@ from app.models.turno_model import Turno
 from app.modules.trabajador.repository import TrabajadorRepository
 from app.schemas.trabajador_schema import (
     TrabajadorListItem, TrabajadorListResponse,
+    TrabajadorDetalleResponse, TrabajadorDetalleTurnoDefault, TrabajadorDetalleExcepcion,
     TrabajadorCreateInput, TrabajadorCreateResponse,
     TrabajadorAsistenciaHistorialResponse, TrabajadorAsistenciaItem,
     TrabajadorIncidenciasResponse, TrabajadorIncidenciaItem,
@@ -201,6 +202,47 @@ class TrabajadorService:
             nombre_completo=nombre_completo,
         )
 
+
+    @staticmethod
+    def get_detalle(db: Session, trabajador_id: int) -> TrabajadorDetalleResponse:
+        trabajador, turno_default, excepciones_tds = TrabajadorRepository.get_detalle(db, trabajador_id)
+
+        if not trabajador:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Trabajador no encontrado")
+
+        turno_default_dto = None
+        if turno_default and turno_default.hora_entrada and turno_default.hora_salida:
+            turno_default_dto = TrabajadorDetalleTurnoDefault(
+                nombre=turno_default.nombre,
+                hora_entrada=turno_default.hora_entrada.strftime("%H:%M"),
+                hora_salida=turno_default.hora_salida.strftime("%H:%M")
+            )
+
+        excepciones_dto = []
+        for tds in excepciones_tds:
+            turno = tds.turno
+            excepciones_dto.append(TrabajadorDetalleExcepcion(
+                dia_semana=tds.dia_semana,
+                turno_nombre=turno.nombre if turno else "Desconocido",
+                hora_entrada=turno.hora_entrada.strftime("%H:%M") if turno and turno.hora_entrada else None,
+                hora_salida=turno.hora_salida.strftime("%H:%M") if turno and turno.hora_salida else None
+            ))
+
+        return TrabajadorDetalleResponse(
+            trabajador_id=trabajador.trabajador_id,
+            numero_empleado=trabajador.numero_empleado,
+            nombre=trabajador.nombre,
+            apellido_paterno=trabajador.apellido_paterno,
+            apellido_materno=trabajador.apellido_materno,
+            curp=trabajador.curp,
+            nss=trabajador.nss,
+            fecha_nacimiento=trabajador.fecha_nacimiento.strftime("%Y-%m-%d") if trabajador.fecha_nacimiento else None,
+            fecha_ingreso=trabajador.fecha_ingreso.strftime("%Y-%m-%d") if trabajador.fecha_ingreso else None,
+            categoria=trabajador.categoria.nombre if trabajador.categoria else "",
+            activo=trabajador.activo,
+            turno_default=turno_default_dto,
+            excepciones=excepciones_dto
+        )
 
     @staticmethod
     def get_asistencia_historial(

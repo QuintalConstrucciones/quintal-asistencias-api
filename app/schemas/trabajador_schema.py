@@ -25,6 +25,37 @@ class TrabajadorListResponse(BaseModel):
     per_page: int = Field(..., description="Registros por página")
     data: List[TrabajadorListItem] = Field(..., description="Listado de trabajadores")
 
+# ── Detalle de un trabajador ─────────────────────────────────────────────────
+
+class TrabajadorDetalleTurnoDefault(BaseModel):
+    nombre: str
+    hora_entrada: str
+    hora_salida: str
+
+class TrabajadorDetalleExcepcion(BaseModel):
+    dia_semana: int
+    turno_nombre: str
+    hora_entrada: Optional[str] = None
+    hora_salida: Optional[str] = None
+
+class TrabajadorDetalleResponse(BaseModel):
+    trabajador_id: int
+    numero_empleado: str
+    nombre: str
+    apellido_paterno: str
+    apellido_materno: Optional[str] = None
+    curp: Optional[str] = None
+    nss: Optional[str] = None
+    fecha_nacimiento: Optional[str] = None
+    fecha_ingreso: Optional[str] = None
+    categoria: str
+    activo: int
+    turno_default: Optional[TrabajadorDetalleTurnoDefault] = None
+    excepciones: List[TrabajadorDetalleExcepcion] = []
+
+    class Config:
+        from_attributes = True
+
 # ── Crear trabajador ─────────────────────────────────────────────────────────
 
 class TrabajadorExcepcionInput(BaseModel):

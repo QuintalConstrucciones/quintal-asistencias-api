@@ -120,6 +120,50 @@ class TrabajadorRepository:
         return tds
 
     @staticmethod
+    def get_detalle(db: Session, trabajador_id: int):
+        """
+        Retorna (trabajador, turno_default, excepciones_tds) para construir el detalle.
+        turno_default es el Turno con es_default=1 y dia_semana IS NULL.
+        excepciones_tds son los TurnoDiaSemana con es_default=1 y dia_semana IS NOT NULL.
+        """
+        trabajador = (
+            db.query(Trabajador)
+            .filter(
+                Trabajador.trabajador_id == trabajador_id,
+                Trabajador.deleted_at.is_(None)
+            )
+            .first()
+        )
+        if not trabajador:
+            return None, None, []
+
+        turno_default_tds = (
+            db.query(TurnoDiaSemana)
+            .filter(
+                TurnoDiaSemana.trabajador_id == trabajador_id,
+                TurnoDiaSemana.es_default == 1,
+                TurnoDiaSemana.dia_semana.is_(None),
+                TurnoDiaSemana.deleted_at.is_(None)
+            )
+            .first()
+        )
+        turno_default = turno_default_tds.turno if turno_default_tds else None
+
+        excepciones_tds = (
+            db.query(TurnoDiaSemana)
+            .filter(
+                TurnoDiaSemana.trabajador_id == trabajador_id,
+                TurnoDiaSemana.es_default == 0,
+                TurnoDiaSemana.dia_semana.isnot(None),
+                TurnoDiaSemana.deleted_at.is_(None)
+            )
+            .order_by(TurnoDiaSemana.dia_semana)
+            .all()
+        )
+
+        return trabajador, turno_default, excepciones_tds
+
+    @staticmethod
     def get_trabajadores_paginated(
         db: Session,
         buscar: Optional[str],
@@ -151,14 +195,17 @@ class TrabajadorRepository:
                 )
             )
             .outerjoin(Turno, Turno.turno_id == tds.turno_id)
-            .filter(Trabajador.deleted_at.is_(None))
         )
 
-        # Filtro activo: por defecto solo activos
-        if activo is None:
-            query = query.filter(Trabajador.activo == 1)
+        # Inactivos: activo=0 con deleted_at seteado (baja lógica)
+        # Activos (default): solo deleted_at IS NULL y activo=1
+        if activo == 0:
+            query = query.filter(Trabajador.activo == 0)
         else:
-            query = query.filter(Trabajador.activo == activo)
+            query = query.filter(
+                Trabajador.activo == 1,
+                Trabajador.deleted_at.is_(None)
+            )
 
         # Filtro búsqueda: nombre, apellidos o número de empleado
         if buscar:

@@ -6,6 +6,7 @@ from app.core.database import get_db
 from app.core.dependencies import get_current_user
 from app.schemas.trabajador_schema import (
     TrabajadorListResponse,
+    TrabajadorDetalleResponse,
     TrabajadorCreateInput,
     TrabajadorCreateResponse,
     TrabajadorAsistenciaHistorialResponse,
@@ -58,6 +59,19 @@ def crear_trabajador(
     - `numero_empleado` debe ser único y coincidir con el ID del dispositivo TIMEWORK A6W.
     """
     return TrabajadorService.crear_trabajador(db=db, payload=payload)
+
+
+@router.get("/{id}", response_model=TrabajadorDetalleResponse)
+def get_detalle(
+    id: int,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user)
+):
+    """
+    Obtiene el detalle completo de un trabajador: datos personales, laborales,
+    turno default y excepciones por día de semana.
+    """
+    return TrabajadorService.get_detalle(db=db, trabajador_id=id)
 
 
 @router.get("/{id}/asistencia", response_model=TrabajadorAsistenciaHistorialResponse)
