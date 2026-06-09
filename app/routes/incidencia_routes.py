@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.dependencies import get_current_user
 from app.models.usuario_sistema_model import UsuarioSistema
-from app.schemas.incidencia_schema import IncidenciaCreate, IncidenciaResponse, IncidenciaUpdate, IncidenciaListResponse
+from app.schemas.incidencia_schema import IncidenciaCreate, IncidenciaResponse, IncidenciaUpdate, IncidenciaListResponse, MessageResponse
 from app.modules.incidencia.service import IncidenciaService
 
 router = APIRouter(prefix="/incidencias", tags=["Incidencias"])
@@ -75,5 +75,27 @@ def listar_incidencias(
         tipo=tipo,
         page=page
     )
+
+
+@router.delete("/{id}", response_model=MessageResponse, status_code=status.HTTP_200_OK)
+def delete_incidencia(
+    id: str,
+    db: Session = Depends(get_db),
+    current_user: UsuarioSistema = Depends(get_current_user)
+):
+    """
+    Eliminar físicamente una incidencia existente por su folio.
+    
+    - **Requisito de seguridad**: Cabecera 'Authorization: Bearer <token>' con un token JWT válido.
+    - **Path Parameter**: 'id' representa el folio de la incidencia (ej: 'INC-001').
+    """
+    deleted = IncidenciaService.delete_incidencia(db=db, folio=id)
+    if not deleted:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"La incidencia con folio '{id}' no existe en la base de datos."
+        )
+    return {"message": "ok"}
+
 
 
