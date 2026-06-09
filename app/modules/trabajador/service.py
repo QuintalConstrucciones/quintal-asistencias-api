@@ -1,11 +1,16 @@
 # Lógica de negocio / servicio para trabajador
+from datetime import date
 from sqlalchemy.orm import Session
 from typing import Optional
 from starlette import status
 from starlette.exceptions import HTTPException
+
+from app.models.categoria_model import Categoria
+from app.models.turno_model import Turno
 from app.modules.trabajador.repository import TrabajadorRepository
 from app.schemas.trabajador_schema import (
     TrabajadorListItem, TrabajadorListResponse,
+    TrabajadorCreateInput, TrabajadorCreateResponse,
     TrabajadorAsistenciaHistorialResponse, TrabajadorAsistenciaItem,
     TrabajadorIncidenciasResponse, TrabajadorIncidenciaItem,
     TrabajadorBajaResponse
@@ -74,6 +79,126 @@ class TrabajadorService:
             page=page,
             per_page=per_page,
             data=data_items
+        )
+
+    @staticmethod
+    def crear_trabajador(
+        db: Session,
+        payload: TrabajadorCreateInput,
+    ) -> TrabajadorCreateResponse:
+        """
+        Crea un trabajador y genera automáticamente sus registros en turno_dia_semana:
+          - 1 registro es_default=1, dia_semana=NULL  → turno general.
+          - 1 registro es_default=0 por cada excepción enviada.
+        La fecha_inicio de cada registro se toma de fecha_ingreso (o la fecha actual si no se proporcionó).
+        Todo ocurre en una sola transacción.
+        """
+        # 1. Unicidad: número de empleado
+        if TrabajadorRepository.get_by_numero_empleado(db, payload.numero_empleado):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Ya existe un trabajador con el número de empleado '{payload.numero_empleado}'",
+            )
+
+        # 2. Unicidad: CURP
+        if payload.curp and TrabajadorRepository.get_by_curp(db, payload.curp):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Ya existe un trabajador con la CURP '{payload.curp}'",
+            )
+
+        # 3. Unicidad: NSS
+        if payload.nss and TrabajadorRepository.get_by_nss(db, payload.nss):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Ya existe un trabajador con el NSS '{payload.nss}'",
+            )
+
+        # 4. Validar que la categoría exista
+        categoria = db.query(Categoria).filter(
+            Categoria.categoria_id == payload.categoria_id,
+            Categoria.deleted_at.is_(None)
+        ).first()
+        if not categoria:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"No se encontró la categoría con ID {payload.categoria_id}",
+            )
+
+        # 5. Validar que el turno default exista
+        turno_default = db.query(Turno).filter(
+            Turno.turno_id == payload.turno_default_id,
+            Turno.deleted_at.is_(None)
+        ).first()
+        if not turno_default:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"No se encontró el turno con ID {payload.turno_default_id}",
+            )
+
+        # 6. Validar que los turnos de cada excepción existan
+        for exc in (payload.excepciones or []):
+            turno_exc = db.query(Turno).filter(
+                Turno.turno_id == exc.turno_id,
+                Turno.deleted_at.is_(None)
+            ).first()
+            if not turno_exc:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"No se encontró el turno de excepción con ID {exc.turno_id}",
+                )
+
+        # 7. Fecha de inicio para los registros turno_dia_semana
+        fecha_inicio: date = payload.fecha_ingreso or date.today()
+
+        # 8. Crear el trabajador (flush para obtener el ID antes del commit)
+        trabajador = TrabajadorRepository.create(
+            db=db,
+            numero_empleado=payload.numero_empleado,
+            nombre=payload.nombre,
+            apellido_paterno=payload.apellido_paterno,
+            apellido_materno=payload.apellido_materno,
+            curp=payload.curp,
+            nss=payload.nss,
+            fecha_nacimiento=payload.fecha_nacimiento,
+            fecha_ingreso=payload.fecha_ingreso,
+            categoria_id=payload.categoria_id,
+        )
+
+        # 9. Turno general (es_default=1, dia_semana=NULL)
+        TrabajadorRepository.create_turno_dia_semana(
+            db=db,
+            trabajador_id=trabajador.trabajador_id,
+            turno_id=payload.turno_default_id,
+            es_default=1,
+            dia_semana=None,
+            fecha_inicio=fecha_inicio,
+        )
+
+        # 10. Excepciones por día de la semana (es_default=0)
+        for exc in (payload.excepciones or []):
+            TrabajadorRepository.create_turno_dia_semana(
+                db=db,
+                trabajador_id=trabajador.trabajador_id,
+                turno_id=exc.turno_id,
+                es_default=0,
+                dia_semana=exc.dia_semana,
+                fecha_inicio=fecha_inicio,
+            )
+
+        # 11. Confirmar toda la transacción en un único commit
+        db.commit()
+        db.refresh(trabajador)
+
+        # 12. Nombre completo para la respuesta
+        partes = [trabajador.nombre, trabajador.apellido_paterno]
+        if trabajador.apellido_materno:
+            partes.append(trabajador.apellido_materno)
+        nombre_completo = " ".join(partes)
+
+        return TrabajadorCreateResponse(
+            numero_empleado=trabajador.numero_empleado,
+            nombre_completo=nombre_completo,
         )
 
 

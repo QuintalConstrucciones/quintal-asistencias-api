@@ -1,4 +1,5 @@
 # Acceso a datos / repositorio para trabajador
+from datetime import date, datetime
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, and_
 from typing import Optional, Tuple, List
@@ -11,10 +12,8 @@ from app.models.turno_model import Turno
 
 class TrabajadorRepository:
     @staticmethod
-    def get_by_id(db: Session, trabajador_id: int) -> Trabajador:
-        """
-        Obtiene un trabajador activo por su ID.
-        """
+    def get_by_id(db: Session, trabajador_id: int) -> Optional[Trabajador]:
+        """Obtiene un trabajador (no eliminado) por su ID."""
         return (
             db.query(Trabajador)
             .filter(
@@ -23,6 +22,102 @@ class TrabajadorRepository:
             )
             .first()
         )
+
+    @staticmethod
+    def get_by_numero_empleado(db: Session, numero_empleado: str) -> Optional[Trabajador]:
+        """Verifica si ya existe un trabajador con el mismo número de empleado."""
+        return (
+            db.query(Trabajador)
+            .filter(
+                Trabajador.numero_empleado == numero_empleado,
+                Trabajador.deleted_at.is_(None)
+            )
+            .first()
+        )
+
+    @staticmethod
+    def get_by_curp(db: Session, curp: str) -> Optional[Trabajador]:
+        """Verifica si ya existe un trabajador con la misma CURP."""
+        return (
+            db.query(Trabajador)
+            .filter(
+                Trabajador.curp == curp,
+                Trabajador.deleted_at.is_(None)
+            )
+            .first()
+        )
+
+    @staticmethod
+    def get_by_nss(db: Session, nss: str) -> Optional[Trabajador]:
+        """Verifica si ya existe un trabajador con el mismo NSS."""
+        return (
+            db.query(Trabajador)
+            .filter(
+                Trabajador.nss == nss,
+                Trabajador.deleted_at.is_(None)
+            )
+            .first()
+        )
+
+    @staticmethod
+    def create(
+        db: Session,
+        numero_empleado: str,
+        nombre: str,
+        apellido_paterno: str,
+        apellido_materno: Optional[str],
+        curp: Optional[str],
+        nss: Optional[str],
+        fecha_nacimiento: Optional[date],
+        fecha_ingreso: Optional[date],
+        categoria_id: int,
+    ) -> Trabajador:
+        """
+        Persiste un nuevo trabajador. Usa flush() para obtener el trabajador_id
+        antes del commit, de modo que los registros de turno_dia_semana puedan
+        referenciarlo en la misma transacción.
+        """
+        trabajador = Trabajador(
+            numero_empleado=numero_empleado,
+            nombre=nombre,
+            apellido_paterno=apellido_paterno,
+            apellido_materno=apellido_materno,
+            curp=curp,
+            nss=nss,
+            fecha_nacimiento=fecha_nacimiento,
+            fecha_ingreso=fecha_ingreso,
+            categoria_id=categoria_id,
+            activo=1,
+        )
+        db.add(trabajador)
+        db.flush()   # Obtiene el ID sin hacer commit
+        return trabajador
+
+    @staticmethod
+    def create_turno_dia_semana(
+        db: Session,
+        trabajador_id: int,
+        turno_id: int,
+        es_default: int,
+        dia_semana: Optional[int],
+        fecha_inicio: Optional[date],
+    ) -> TurnoDiaSemana:
+        """
+        Crea un registro en turno_dia_semana.
+          - es_default=1, dia_semana=None  → turno general del trabajador.
+          - es_default=0, dia_semana=0..6  → excepción por día de semana.
+        fecha_fin queda en NULL (se actualiza cuando se cambie el turno).
+        """
+        tds = TurnoDiaSemana(
+            trabajador_id=trabajador_id,
+            turno_id=turno_id,
+            es_default=es_default,
+            dia_semana=dia_semana,
+            fecha_inicio=fecha_inicio,
+            fecha_fin=None,
+        )
+        db.add(tds)
+        return tds
 
     @staticmethod
     def get_trabajadores_paginated(
