@@ -300,7 +300,9 @@ class ImportacionService:
                 nombre_raw=r.nombre_raw,
                 evento='IN' if r.tipo_asistencia == 1 else 'OUT',
                 fecha_hora=r.fecha_hora,
-                resultado=r.resultado or ''
+                resultado=r.resultado or '',
+                asistencia_estado=r.asistencia.estado if r.asistencia else None,
+                tuvo_retardo=r.asistencia.tuvo_retardo if r.asistencia else None
             )
             for r in importacion.registros_raw
         ]

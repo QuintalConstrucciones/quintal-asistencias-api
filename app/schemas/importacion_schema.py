@@ -14,6 +14,8 @@ class RegistroRawItem(BaseModel):
     evento: str  # IN | OUT
     fecha_hora: datetime
     resultado: str  # procesado | duplicado | empleado_no_encontrado
+    asistencia_estado: Optional[str] = None   # puntual | retardo | falta | incompleta
+    tuvo_retardo: Optional[int] = None
 
 
 class ImportacionResponse(BaseModel):
