@@ -6,6 +6,8 @@ from app.core.database import get_db
 from app.core.dependencies import get_current_user
 from app.schemas.trabajador_schema import (
     TrabajadorListResponse,
+    TrabajadorCreateInput,
+    TrabajadorCreateResponse,
     TrabajadorAsistenciaHistorialResponse,
     TrabajadorIncidenciasResponse,
     TrabajadorBajaResponse
@@ -41,6 +43,21 @@ def listar_trabajadores(
         page=page,
         per_page=per_page
     )
+
+
+@router.post("", response_model=TrabajadorCreateResponse, status_code=201)
+def crear_trabajador(
+    payload: TrabajadorCreateInput,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user)
+):
+    """
+    Crea un nuevo trabajador junto con su turno general y excepciones de turno.
+    - Genera automáticamente un registro en `turno_dia_semana` con `es_default=1` para el turno por defecto.
+    - Genera un registro adicional por cada excepción enviada (`es_default=0`).
+    - `numero_empleado` debe ser único y coincidir con el ID del dispositivo TIMEWORK A6W.
+    """
+    return TrabajadorService.crear_trabajador(db=db, payload=payload)
 
 
 @router.get("/{id}/asistencia", response_model=TrabajadorAsistenciaHistorialResponse)
