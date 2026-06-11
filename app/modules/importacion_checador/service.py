@@ -11,10 +11,12 @@ from app.modules.importacion_checador.repository import (
     _calcular_flags_entrada
 )
 from app.modules.importacion_checador.utils import parsear_txt, obtener_dia_semana
+from app.utils.timezone import to_cdmx
 from app.schemas.importacion_schema import (
     ImportacionResponse,
     ImportacionHistorialResponse,
     ImportacionHistorialItem,
+    IgnorarNoRegistradoResponse,
     NoRegistradoItem,
     RegistroRawItem
 )
@@ -245,7 +247,9 @@ class ImportacionService:
             registros_resultado.append(RegistroRawItem(
                 numero_empleado_raw=numero_empleado_raw,
                 nombre_raw=reg['nombre_raw'],
-                evento=evento, fecha_hora=fecha_hora, resultado='procesado'
+                evento=evento, fecha_hora=fecha_hora, resultado='procesado',
+                asistencia_estado=asistencia.estado if asistencia else None,
+                tuvo_retardo=asistencia.tuvo_retardo if asistencia else None
             ))
 
         # ─── 6. Un solo commit al final ───────────────────────────────────
@@ -266,12 +270,54 @@ class ImportacionService:
         )
 
     @staticmethod
+    def ignorar_no_registrado(
+        db: Session,
+        importacion_id: int,
+        numero_empleado_raw: str
+    ) -> IgnorarNoRegistradoResponse:
+        """
+        Descarta las checadas de un ID que no corresponde a ningún trabajador.
+        Marca sus registros raw como 'ignorado' (queda en bitácora) y ajusta el
+        contador de no registrados de la importación.
+        """
+        from fastapi import HTTPException
+
+        registros = ImportacionRepository.listar_raw_por_numero_no_encontrado(
+            db, numero_empleado_raw
+        )
+        if not registros:
+            raise HTTPException(
+                status_code=404,
+                detail="No hay checadas sin registrar para ese ID"
+            )
+
+        en_esta_importacion = sum(
+            1 for r in registros if r.importacion_id == importacion_id
+        )
+        for r in registros:
+            r.resultado = 'ignorado'
+
+        importacion = ImportacionRepository.obtener_por_id(db, importacion_id)
+        if importacion:
+            importacion.no_registrados = max(
+                0, importacion.no_registrados - en_esta_importacion
+            )
+
+        db.commit()
+
+        return IgnorarNoRegistradoResponse(
+            numero_empleado_raw=numero_empleado_raw,
+            checadas_ignoradas=len(registros),
+            no_registrados_restantes=importacion.no_registrados if importacion else 0
+        )
+
+    @staticmethod
     def obtener_historial(db: Session) -> ImportacionHistorialResponse:
         total, data = ImportacionRepository.listar_historial(db)
         items = [
             ImportacionHistorialItem(
                 id=imp.importacion_checador_id,
-                fecha_importacion=imp.fecha_importacion.strftime("%Y-%m-%d %H:%M:%S"),
+                fecha_importacion=to_cdmx(imp.fecha_importacion).strftime("%Y-%m-%d %H:%M:%S"),
                 ruta=imp.ruta,
                 importado_por=imp.usuario.nombre if imp.usuario else 'Desconocido',
                 registros_procesados=imp.registros_procesados,
@@ -309,7 +355,7 @@ class ImportacionService:
 
         return {
             "importacion_id": importacion.importacion_checador_id,
-            "fecha_importacion": importacion.fecha_importacion,
+            "fecha_importacion": to_cdmx(importacion.fecha_importacion),
             "ruta": importacion.ruta,
             "procesados": importacion.registros_procesados,
             "duplicados_descartados": importacion.duplicados_descartados,

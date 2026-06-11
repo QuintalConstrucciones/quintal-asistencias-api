@@ -11,6 +11,7 @@ resultado_raw_enum = ENUM(
     'procesado',
     'duplicado',
     'empleado_no_encontrado',
+    'ignorado',
     name='resultado_raw',
     create_type=False
 )

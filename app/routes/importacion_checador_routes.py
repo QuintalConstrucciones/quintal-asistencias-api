@@ -4,7 +4,12 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.dependencies import get_current_user
 from app.modules.importacion_checador.service import ImportacionService
-from app.schemas.importacion_schema import ImportacionResponse, ImportacionHistorialResponse
+from app.schemas.importacion_schema import (
+    ImportacionResponse,
+    ImportacionHistorialResponse,
+    IgnorarNoRegistradoRequest,
+    IgnorarNoRegistradoResponse,
+)
 
 router = APIRouter(prefix="/importacion", tags=["Importación"])
 
@@ -60,6 +65,30 @@ def obtener_historial(
     Lista el historial de importaciones realizadas.
     """
     return ImportacionService.obtener_historial(db)
+
+
+@router.post(
+    "/{importacion_id}/no-registrados/ignorar",
+    response_model=IgnorarNoRegistradoResponse
+)
+def ignorar_no_registrado(
+    importacion_id: int,
+    payload: IgnorarNoRegistradoRequest,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user)
+):
+    """
+    Descarta las checadas de un ID no registrado.
+
+    Marca como 'ignorado' todos los registros raw del número de empleado que
+    quedaron como 'empleado_no_encontrado' y ajusta el contador de la importación.
+    El descarte queda registrado en la bitácora (registro_checador_raw).
+    """
+    return ImportacionService.ignorar_no_registrado(
+        db=db,
+        importacion_id=importacion_id,
+        numero_empleado_raw=payload.numero_empleado_raw
+    )
 
 
 @router.get("/{importacion_id}")

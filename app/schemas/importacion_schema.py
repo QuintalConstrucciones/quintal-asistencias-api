@@ -28,6 +28,16 @@ class ImportacionResponse(BaseModel):
     registros: list[RegistroRawItem]
 
 
+class IgnorarNoRegistradoRequest(BaseModel):
+    numero_empleado_raw: str
+
+
+class IgnorarNoRegistradoResponse(BaseModel):
+    numero_empleado_raw: str
+    checadas_ignoradas: int
+    no_registrados_restantes: int
+
+
 class ImportacionHistorialItem(BaseModel):
     id: int
     fecha_importacion: str

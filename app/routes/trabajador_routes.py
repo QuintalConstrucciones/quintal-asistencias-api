@@ -9,6 +9,8 @@ from app.schemas.trabajador_schema import (
     TrabajadorDetalleResponse,
     TrabajadorCreateInput,
     TrabajadorCreateResponse,
+    TrabajadorUpdateInput,
+    TrabajadorUpdateResponse,
     TrabajadorAsistenciaHistorialResponse,
     TrabajadorIncidenciasResponse,
     TrabajadorBajaResponse
@@ -111,6 +113,22 @@ def get_incidencias(
         page=page,
         per_page=per_page
     )
+
+@router.put("/{id}", response_model=TrabajadorUpdateResponse)
+def actualizar_trabajador(
+    id: int,
+    payload: TrabajadorUpdateInput,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user)
+):
+    """
+    Actualiza los datos de un trabajador (RF-25).
+    - Reemplaza por completo su turno general y excepciones por día.
+    - `numero_empleado`, `CURP` y `NSS` deben seguir siendo únicos.
+    - No afecta el historial previo de asistencias e incidencias.
+    """
+    return TrabajadorService.actualizar_trabajador(db=db, trabajador_id=id, payload=payload)
+
 
 @router.delete("/{id}", response_model=TrabajadorBajaResponse)
 def dar_de_baja(

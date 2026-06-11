@@ -12,6 +12,7 @@ from app.schemas.trabajador_schema import (
     TrabajadorListItem, TrabajadorListResponse,
     TrabajadorDetalleResponse, TrabajadorDetalleTurnoDefault, TrabajadorDetalleExcepcion,
     TrabajadorCreateInput, TrabajadorCreateResponse,
+    TrabajadorUpdateInput, TrabajadorUpdateResponse,
     TrabajadorAsistenciaHistorialResponse, TrabajadorAsistenciaItem,
     TrabajadorIncidenciasResponse, TrabajadorIncidenciaItem,
     TrabajadorBajaResponse
@@ -202,6 +203,134 @@ class TrabajadorService:
             nombre_completo=nombre_completo,
         )
 
+    @staticmethod
+    def actualizar_trabajador(
+        db: Session,
+        trabajador_id: int,
+        payload: TrabajadorUpdateInput,
+    ) -> TrabajadorUpdateResponse:
+        """
+        Actualiza un trabajador (RF-25). Reemplaza por completo su configuración de
+        turnos: marca como eliminados los turno_dia_semana actuales y crea de nuevo
+        el turno general y las excepciones enviadas. No afecta el historial previo de
+        asistencias e incidencias. Todo ocurre en una sola transacción.
+        """
+        # 1. Existencia
+        trabajador = TrabajadorRepository.get_by_id(db, trabajador_id)
+        if not trabajador:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Trabajador no encontrado"
+            )
+
+        # 2. Unicidad (excluyendo al propio trabajador)
+        existente_num = TrabajadorRepository.get_by_numero_empleado(db, payload.numero_empleado)
+        if existente_num and existente_num.trabajador_id != trabajador_id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Ya existe un trabajador con el número de empleado '{payload.numero_empleado}'",
+            )
+
+        if payload.curp:
+            existente_curp = TrabajadorRepository.get_by_curp(db, payload.curp)
+            if existente_curp and existente_curp.trabajador_id != trabajador_id:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Ya existe un trabajador con la CURP '{payload.curp}'",
+                )
+
+        if payload.nss:
+            existente_nss = TrabajadorRepository.get_by_nss(db, payload.nss)
+            if existente_nss and existente_nss.trabajador_id != trabajador_id:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Ya existe un trabajador con el NSS '{payload.nss}'",
+                )
+
+        # 3. Validar categoría
+        categoria = db.query(Categoria).filter(
+            Categoria.categoria_id == payload.categoria_id,
+            Categoria.deleted_at.is_(None)
+        ).first()
+        if not categoria:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"No se encontró la categoría con ID {payload.categoria_id}",
+            )
+
+        # 4. Validar turno default
+        turno_default = db.query(Turno).filter(
+            Turno.turno_id == payload.turno_default_id,
+            Turno.deleted_at.is_(None)
+        ).first()
+        if not turno_default:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"No se encontró el turno con ID {payload.turno_default_id}",
+            )
+
+        # 5. Validar turnos de excepciones
+        for exc in (payload.excepciones or []):
+            turno_exc = db.query(Turno).filter(
+                Turno.turno_id == exc.turno_id,
+                Turno.deleted_at.is_(None)
+            ).first()
+            if not turno_exc:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"No se encontró el turno de excepción con ID {exc.turno_id}",
+                )
+
+        # 6. Actualizar datos generales
+        TrabajadorRepository.update(
+            db=db,
+            trabajador=trabajador,
+            numero_empleado=payload.numero_empleado,
+            nombre=payload.nombre,
+            apellido_paterno=payload.apellido_paterno,
+            apellido_materno=payload.apellido_materno,
+            curp=payload.curp,
+            nss=payload.nss,
+            fecha_nacimiento=payload.fecha_nacimiento,
+            fecha_ingreso=payload.fecha_ingreso,
+            categoria_id=payload.categoria_id,
+        )
+
+        # 7. Reemplazar configuración de turnos
+        fecha_inicio: date = payload.fecha_ingreso or date.today()
+        TrabajadorRepository.soft_delete_turnos_dia_semana(db, trabajador_id)
+
+        TrabajadorRepository.create_turno_dia_semana(
+            db=db,
+            trabajador_id=trabajador_id,
+            turno_id=payload.turno_default_id,
+            es_default=1,
+            dia_semana=None,
+            fecha_inicio=fecha_inicio,
+        )
+        for exc in (payload.excepciones or []):
+            TrabajadorRepository.create_turno_dia_semana(
+                db=db,
+                trabajador_id=trabajador_id,
+                turno_id=exc.turno_id,
+                es_default=0,
+                dia_semana=exc.dia_semana,
+                fecha_inicio=fecha_inicio,
+            )
+
+        db.commit()
+        db.refresh(trabajador)
+
+        partes = [trabajador.nombre, trabajador.apellido_paterno]
+        if trabajador.apellido_materno:
+            partes.append(trabajador.apellido_materno)
+        nombre_completo = " ".join(partes)
+
+        return TrabajadorUpdateResponse(
+            numero_empleado=trabajador.numero_empleado,
+            nombre_completo=nombre_completo,
+        )
+
 
     @staticmethod
     def get_detalle(db: Session, trabajador_id: int) -> TrabajadorDetalleResponse:
@@ -213,6 +342,7 @@ class TrabajadorService:
         turno_default_dto = None
         if turno_default and turno_default.hora_entrada and turno_default.hora_salida:
             turno_default_dto = TrabajadorDetalleTurnoDefault(
+                turno_id=turno_default.turno_id,
                 nombre=turno_default.nombre,
                 hora_entrada=turno_default.hora_entrada.strftime("%H:%M"),
                 hora_salida=turno_default.hora_salida.strftime("%H:%M")
@@ -223,6 +353,7 @@ class TrabajadorService:
             turno = tds.turno
             excepciones_dto.append(TrabajadorDetalleExcepcion(
                 dia_semana=tds.dia_semana,
+                turno_id=tds.turno_id,
                 turno_nombre=turno.nombre if turno else "Desconocido",
                 hora_entrada=turno.hora_entrada.strftime("%H:%M") if turno and turno.hora_entrada else None,
                 hora_salida=turno.hora_salida.strftime("%H:%M") if turno and turno.hora_salida else None
@@ -238,6 +369,7 @@ class TrabajadorService:
             nss=trabajador.nss,
             fecha_nacimiento=trabajador.fecha_nacimiento.strftime("%Y-%m-%d") if trabajador.fecha_nacimiento else None,
             fecha_ingreso=trabajador.fecha_ingreso.strftime("%Y-%m-%d") if trabajador.fecha_ingreso else None,
+            categoria_id=trabajador.categoria_id,
             categoria=trabajador.categoria.nombre if trabajador.categoria else "",
             activo=trabajador.activo,
             turno_default=turno_default_dto,

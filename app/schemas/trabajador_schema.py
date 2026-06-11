@@ -28,12 +28,14 @@ class TrabajadorListResponse(BaseModel):
 # ── Detalle de un trabajador ─────────────────────────────────────────────────
 
 class TrabajadorDetalleTurnoDefault(BaseModel):
+    turno_id: int
     nombre: str
     hora_entrada: str
     hora_salida: str
 
 class TrabajadorDetalleExcepcion(BaseModel):
     dia_semana: int
+    turno_id: int
     turno_nombre: str
     hora_entrada: Optional[str] = None
     hora_salida: Optional[str] = None
@@ -48,6 +50,7 @@ class TrabajadorDetalleResponse(BaseModel):
     nss: Optional[str] = None
     fecha_nacimiento: Optional[str] = None
     fecha_ingreso: Optional[str] = None
+    categoria_id: int
     categoria: str
     activo: int
     turno_default: Optional[TrabajadorDetalleTurnoDefault] = None
@@ -91,6 +94,19 @@ class TrabajadorCreateInput(BaseModel):
 class TrabajadorCreateResponse(BaseModel):
     numero_empleado: str = Field(..., description="Número de empleado del trabajador creado")
     nombre_completo: str = Field(..., description="Nombre completo del trabajador creado")
+
+# ── Editar trabajador ────────────────────────────────────────────────────────
+
+class TrabajadorUpdateInput(TrabajadorCreateInput):
+    """
+    Datos para actualizar un trabajador (RF-25). Mismos campos que el alta.
+    Las excepciones enviadas reemplazan por completo las existentes.
+    """
+    pass
+
+class TrabajadorUpdateResponse(BaseModel):
+    numero_empleado: str = Field(..., description="Número de empleado del trabajador actualizado")
+    nombre_completo: str = Field(..., description="Nombre completo del trabajador actualizado")
 
 class TrabajadorAsistenciaItem(BaseModel):
     fecha: str = Field(..., description="Fecha de la asistencia (YYYY-MM-DD)")

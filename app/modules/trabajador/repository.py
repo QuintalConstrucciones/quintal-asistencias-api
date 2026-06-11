@@ -120,6 +120,50 @@ class TrabajadorRepository:
         return tds
 
     @staticmethod
+    def update(
+        db: Session,
+        trabajador: Trabajador,
+        numero_empleado: str,
+        nombre: str,
+        apellido_paterno: str,
+        apellido_materno: Optional[str],
+        curp: Optional[str],
+        nss: Optional[str],
+        fecha_nacimiento: Optional[date],
+        fecha_ingreso: Optional[date],
+        categoria_id: int,
+    ) -> Trabajador:
+        """Actualiza los datos generales de un trabajador (sin commit)."""
+        trabajador.numero_empleado = numero_empleado
+        trabajador.nombre = nombre
+        trabajador.apellido_paterno = apellido_paterno
+        trabajador.apellido_materno = apellido_materno
+        trabajador.curp = curp
+        trabajador.nss = nss
+        trabajador.fecha_nacimiento = fecha_nacimiento
+        trabajador.fecha_ingreso = fecha_ingreso
+        trabajador.categoria_id = categoria_id
+        return trabajador
+
+    @staticmethod
+    def soft_delete_turnos_dia_semana(db: Session, trabajador_id: int) -> None:
+        """
+        Marca como eliminados (deleted_at) todos los turno_dia_semana activos del
+        trabajador. Se usa al editar para reemplazarlos por la nueva configuración.
+        """
+        registros = (
+            db.query(TurnoDiaSemana)
+            .filter(
+                TurnoDiaSemana.trabajador_id == trabajador_id,
+                TurnoDiaSemana.deleted_at.is_(None)
+            )
+            .all()
+        )
+        ahora = datetime.utcnow()
+        for tds in registros:
+            tds.deleted_at = ahora
+
+    @staticmethod
     def get_detalle(db: Session, trabajador_id: int):
         """
         Retorna (trabajador, turno_default, excepciones_tds) para construir el detalle.
