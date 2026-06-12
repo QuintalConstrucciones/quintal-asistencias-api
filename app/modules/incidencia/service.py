@@ -162,3 +162,23 @@ class IncidenciaService:
             data=items
         )
 
+    @staticmethod
+    def delete_incidencia(db: Session, folio: str) -> bool:
+        """
+        Elimina físicamente una incidencia por su folio.
+        """
+        incidencia = IncidenciaRepository.get_by_folio(db, folio)
+        if not incidencia:
+            return False
+        
+        try:
+            IncidenciaRepository.delete(db, incidencia)
+            return True
+        except Exception as e:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Error interno al eliminar la incidencia de la base de datos: {str(e)}"
+            )
+
+

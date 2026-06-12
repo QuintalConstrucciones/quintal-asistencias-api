@@ -89,4 +89,13 @@ class IncidenciaRepository:
         data = query.order_by(Incidencia.created_at.desc()).offset(offset).limit(per_page).all()
         return data, total
 
+    @staticmethod
+    def delete(db: Session, incidencia: Incidencia) -> None:
+        """
+        Elimina físicamente una incidencia de la base de datos.
+        """
+        db.delete(incidencia)
+        db.commit()
+
+
 

@@ -45,3 +45,7 @@ class IncidenciaListResponse(BaseModel):
     data: list[IncidenciaListItem]
 
 
+class MessageResponse(BaseModel):
+    message: str = Field(..., description="Mensaje de respuesta")
+
+
