@@ -192,7 +192,14 @@ class TrabajadorService:
         db.commit()
         db.refresh(trabajador)
 
-        # 12. Nombre completo para la respuesta
+        # 12. Reprocesar checadas raw pendientes para este número de empleado
+        if payload.numero_empleado:
+            from app.modules.importacion_checador.service import ImportacionService
+            ImportacionService.reprocesar_no_encontrados(
+                db, trabajador.trabajador_id, payload.numero_empleado
+            )
+
+        # 13. Nombre completo para la respuesta
         partes = [trabajador.nombre, trabajador.apellido_paterno]
         if trabajador.apellido_materno:
             partes.append(trabajador.apellido_materno)

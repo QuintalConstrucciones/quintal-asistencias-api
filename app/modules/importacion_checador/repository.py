@@ -120,8 +120,8 @@ class ImportacionRepository:
         duplicadas o ignoradas. Las ignoradas se incluyen para que, al reimportar
         el archivo acumulativo, esas checadas se salten en lugar de volver a
         intentarse (el admin ya decidió descartarlas).
-        Excluye 'empleado_no_encontrado' para permitir reintentos.
-        Retorna dict indexado para búsqueda eficiente de duplicados.
+        Excluye 'empleado_no_encontrado' para permitir reimportar cuando el
+        trabajador finalmente es dado de alta.
         """
         from bisect import insort
         resultados = (
@@ -138,6 +138,42 @@ class ImportacionRepository:
                 index[emp] = []
             insort(index[emp], fh)
         return index
+
+    @staticmethod
+    def contar_ids_pendientes_por_importacion(db: Session) -> dict[int, int]:
+        """
+        Retorna {importacion_id: N} donde N es la cantidad de números de empleado
+        distintos que siguen como 'empleado_no_encontrado' en esa importación.
+        Solo incluye importaciones con al menos un pendiente.
+        """
+        from sqlalchemy import func
+        resultados = (
+            db.query(
+                RegistroChecadorRaw.importacion_id,
+                func.count(func.distinct(RegistroChecadorRaw.numero_empleado_raw)).label('cnt')
+            )
+            .filter(RegistroChecadorRaw.resultado == 'empleado_no_encontrado')
+            .group_by(RegistroChecadorRaw.importacion_id)
+            .all()
+        )
+        return {imp_id: cnt for imp_id, cnt in resultados}
+
+    @staticmethod
+    def cargar_no_encontrado_index(db: Session) -> set:
+        """
+        Retorna el conjunto de (numero_empleado_raw, fecha_hora) que están
+        actualmente como 'empleado_no_encontrado'. Permite distinguir entre
+        registros genuinamente nuevos y retries de trabajadores pendientes.
+        """
+        resultados = (
+            db.query(
+                RegistroChecadorRaw.numero_empleado_raw,
+                RegistroChecadorRaw.fecha_hora
+            )
+            .filter(RegistroChecadorRaw.resultado == 'empleado_no_encontrado')
+            .all()
+        )
+        return {(emp, fh) for emp, fh in resultados}
 
     # ─────────────────────────────────────────
     # Importacion checador

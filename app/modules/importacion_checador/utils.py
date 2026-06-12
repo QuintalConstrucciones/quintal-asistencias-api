@@ -15,8 +15,8 @@ def parsear_txt(contenido: str) -> list[dict]:
     [1] Mchn     → ignorado (ID del dispositivo)
     [2] EnNo     → numero_empleado_raw
     [3] Name     → nombre_raw
-    [4] Mode     → tipo_asistencia (1=entrada, 2=salida)
-    [5] IOMd     → ignorado
+    [4] Mode     → ignorado (modo de verificación: huella/tarjeta/contraseña)
+    [5] IOMd     → tipo_asistencia (0=entrada, 1=salida)
     [6] DateTime → fecha_hora (formato: YYYY/MM/DD  HH:MM:SS)
     """
     lineas = contenido.strip().split('\n')
@@ -35,7 +35,7 @@ def parsear_txt(contenido: str) -> list[dict]:
             numero_registro = partes[0].strip()
             numero_empleado_raw = partes[2].strip()
             nombre_raw = partes[3].strip() or None
-            tipo_asistencia = int(partes[4].strip())
+            tipo_asistencia = int(partes[5].strip())
             fecha_hora_str = partes[6].strip()
 
             # Formato con doble espacio entre fecha y hora: "2026/04/21  15:44:18"
@@ -44,7 +44,7 @@ def parsear_txt(contenido: str) -> list[dict]:
             if not numero_empleado_raw:
                 continue
 
-            if tipo_asistencia not in (1, 2):
+            if tipo_asistencia not in (0, 1):
                 continue
 
             registros.append({

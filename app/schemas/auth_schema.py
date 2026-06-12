@@ -25,3 +25,14 @@ class TokenResponse(BaseModel):
     token: str
     expiration: str
     usuario: UsuarioToken
+
+class PerfilResponse(BaseModel):
+    id: int
+    nombre: str
+    email: str
+    rol: str
+
+class CambiarPasswordRequest(BaseModel):
+    password_actual: str
+    nueva_password: str
+    confirmar_password: str

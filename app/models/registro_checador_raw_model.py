@@ -28,7 +28,7 @@ class RegistroChecadorRaw(Base):
     numero_registro: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     numero_empleado_raw: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     nombre_raw: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
-    tipo_asistencia: Mapped[int] = mapped_column(SmallInteger, nullable=False)  # 1=entrada 2=salida
+    tipo_asistencia: Mapped[int] = mapped_column(SmallInteger, nullable=False)  # 0=entrada 1=salida (IOMd del checador)
     fecha_hora: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     resultado: Mapped[Optional[str]] = mapped_column(resultado_raw_enum, nullable=True)
     importacion_id: Mapped[int] = mapped_column(

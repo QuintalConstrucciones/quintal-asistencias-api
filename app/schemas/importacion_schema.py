@@ -44,8 +44,7 @@ class ImportacionHistorialItem(BaseModel):
     ruta: str
     importado_por: str
     registros_procesados: int
-    errores: int
-    estado: str
+    ids_no_registrados: int
 
     class Config:
         from_attributes = True

@@ -1,6 +1,6 @@
 import time
 from bisect import bisect_left, insort
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from sqlalchemy.orm import Session
 
 from app.models.turno_model import Turno
@@ -56,27 +56,6 @@ def _obtener_turno_cache(
     return turnos_dict.get(turno_id.turno_id)
 
 
-def _tiene_checada_cercana(
-    empleado: str,
-    fecha_hora: datetime,
-    index: dict[str, list],
-    segundos: int = 30
-) -> bool:
-    """
-    Verifica proximidad de 30s usando búsqueda binaria sobre lista ordenada.
-    O(log n) vs O(1) DB query, pero sin latencia de red.
-    """
-    tiempos = index.get(empleado, [])
-    if not tiempos:
-        return False
-
-    idx = bisect_left(tiempos, fecha_hora)
-    for i in [idx - 1, idx]:
-        if 0 <= i < len(tiempos):
-            if abs((fecha_hora - tiempos[i]).total_seconds()) <= segundos:
-                return True
-    return False
-
 
 class ImportacionService:
 
@@ -95,18 +74,29 @@ class ImportacionService:
 
         # ─── 2. Cargar todo en memoria (pocas queries grandes) ────────────
         checadas_index = ImportacionRepository.cargar_checadas_existentes(db)
+        no_encontrado_index = ImportacionRepository.cargar_no_encontrado_index(db)
         trabajadores_cache = ImportacionRepository.cargar_trabajadores(db)
         turnos_dict, tds_por_trabajador = ImportacionRepository.cargar_config_turnos(db)
         asistencias_por_fecha = ImportacionRepository.cargar_asistencias_por_fecha(db)
         asistencias_abiertas = ImportacionRepository.cargar_asistencias_abiertas(db)
 
         # ─── 3. Filtrar registros nuevos ──────────────────────────────────
+        # registros_nuevos: timestamps no vistos aún como procesado/duplicado/ignorado
+        # registros_a_procesar: excluye retries de trabajadores que siguen sin registrar
+        #   (evita crear un import vacío al reimportar con pendientes sin resolver)
         registros_nuevos = [
             r for r in registros
             if fecha_hora_no_existe(r['numero_empleado_raw'], r['fecha_hora'], checadas_index)
         ]
+        registros_a_procesar = [
+            r for r in registros_nuevos
+            if not (
+                (r['numero_empleado_raw'], r['fecha_hora']) in no_encontrado_index
+                and not trabajadores_cache.get(r['numero_empleado_raw'])
+            )
+        ]
 
-        if not registros_nuevos:
+        if not registros_a_procesar:
             return ImportacionResponse(
                 importacion_id=0,
                 procesados=0,
@@ -128,13 +118,63 @@ class ImportacionService:
         no_registrados_detalle: list[NoRegistradoItem] = []
         registros_resultado: list[RegistroRawItem] = []
 
-        for reg in registros_nuevos:
+        for reg in registros_a_procesar:
             numero_empleado_raw = reg['numero_empleado_raw']
             fecha_hora = reg['fecha_hora']
-            evento = 'IN' if reg['tipo_asistencia'] == 1 else 'OUT'
+            evento = 'IN' if reg['tipo_asistencia'] == 0 else 'OUT'
 
-            # ─── A. Duplicado por checada repetida (<30s) ─────────────────
-            if _tiene_checada_cercana(numero_empleado_raw, fecha_hora, checadas_index):
+            # ─── A. Buscar trabajador en caché ────────────────────────────
+            trabajador = trabajadores_cache.get(numero_empleado_raw)
+
+            if not trabajador:
+                ImportacionRepository.crear_o_actualizar_raw(
+                    db, reg['numero_registro'], numero_empleado_raw,
+                    reg['nombre_raw'], reg['tipo_asistencia'], fecha_hora,
+                    'empleado_no_encontrado', importacion.importacion_checador_id
+                )
+                no_registrados += 1
+                if not any(n.numero_empleado_raw == numero_empleado_raw for n in no_registrados_detalle):
+                    no_registrados_detalle.append(NoRegistradoItem(
+                        numero_empleado_raw=numero_empleado_raw,
+                        nombre_raw=reg['nombre_raw']
+                    ))
+                registros_resultado.append(RegistroRawItem(
+                    numero_empleado_raw=numero_empleado_raw,
+                    nombre_raw=reg['nombre_raw'],
+                    evento=evento, fecha_hora=fecha_hora, resultado='empleado_no_encontrado'
+                ))
+                continue
+
+            # ─── B. Obtener turno desde caché ─────────────────────────────
+            turno = _obtener_turno_cache(
+                trabajador.trabajador_id, fecha_hora,
+                tds_por_trabajador, turnos_dict
+            )
+
+            if turno and turno.hora_entrada is None:
+                insort(checadas_index.setdefault(numero_empleado_raw, []), fecha_hora)
+                continue
+
+            # ─── C. Detectar duplicado por tipo/día ───────────────────────
+            # Por trabajador y día solo se acepta una entrada y una salida.
+            # El primer registro de cada tipo es válido; los siguientes se descartan.
+            key_dia = (trabajador.trabajador_id, fecha_hora.date())
+            es_duplicado = False
+
+            if reg['tipo_asistencia'] == 0:  # ENTRADA
+                asistencia_dia = asistencias_por_fecha.get(key_dia)
+                if asistencia_dia and asistencia_dia.entrada_real:
+                    es_duplicado = True
+            else:  # SALIDA
+                # Solo es duplicado si no hay asistencia abierta esperando salida
+                asistencia_abierta = asistencias_abiertas.get(trabajador.trabajador_id)
+                limite = (fecha_hora - timedelta(days=2)).date()
+                if not (asistencia_abierta and asistencia_abierta.fecha >= limite):
+                    asistencia_dia = asistencias_por_fecha.get(key_dia)
+                    if asistencia_dia and asistencia_dia.salida_real:
+                        es_duplicado = True
+
+            if es_duplicado:
                 ImportacionRepository.crear_o_actualizar_raw(
                     db, reg['numero_registro'], numero_empleado_raw,
                     reg['nombre_raw'], reg['tipo_asistencia'], fecha_hora,
@@ -149,46 +189,11 @@ class ImportacionService:
                 ))
                 continue
 
-            # ─── B. Buscar trabajador en caché ────────────────────────────
-            trabajador = trabajadores_cache.get(numero_empleado_raw)
-
-            if not trabajador:
-                ImportacionRepository.crear_o_actualizar_raw(
-                    db, reg['numero_registro'], numero_empleado_raw,
-                    reg['nombre_raw'], reg['tipo_asistencia'], fecha_hora,
-                    'empleado_no_encontrado', importacion.importacion_checador_id
-                )
-                # No agregar a checadas_index para permitir reintento
-                no_registrados += 1
-                if not any(n.numero_empleado_raw == numero_empleado_raw for n in no_registrados_detalle):
-                    no_registrados_detalle.append(NoRegistradoItem(
-                        numero_empleado_raw=numero_empleado_raw,
-                        nombre_raw=reg['nombre_raw']
-                    ))
-                registros_resultado.append(RegistroRawItem(
-                    numero_empleado_raw=numero_empleado_raw,
-                    nombre_raw=reg['nombre_raw'],
-                    evento=evento, fecha_hora=fecha_hora, resultado='empleado_no_encontrado'
-                ))
-                continue
-
-            # ─── C. Obtener turno desde caché ─────────────────────────────
-            turno = _obtener_turno_cache(
-                trabajador.trabajador_id, fecha_hora,
-                tds_por_trabajador, turnos_dict
-            )
-
-            # Si es turno de descanso, ignorar checada
-            if turno and turno.hora_entrada is None:
-                insort(checadas_index.setdefault(numero_empleado_raw, []), fecha_hora)
-                continue
-
             # ─── D. Crear o actualizar asistencia ─────────────────────────
             asistencia_id = None
 
-            if reg['tipo_asistencia'] == 1:  # ENTRADA
-                key = (trabajador.trabajador_id, fecha_hora.date())
-                asistencia = asistencias_por_fecha.get(key)
+            if reg['tipo_asistencia'] == 0:  # ENTRADA
+                asistencia = asistencias_por_fecha.get(key_dia)
 
                 if not asistencia:
                     asistencia = ImportacionRepository.crear_asistencia(
@@ -197,7 +202,7 @@ class ImportacionService:
                         fecha=fecha_hora, turno=turno, entrada_real=fecha_hora
                     )
                     db.flush()
-                    asistencias_por_fecha[key] = asistencia
+                    asistencias_por_fecha[key_dia] = asistencia
                     asistencias_abiertas[trabajador.trabajador_id] = asistencia
                 elif not asistencia.entrada_real:
                     asistencia = ImportacionRepository.actualizar_entrada(
@@ -207,32 +212,28 @@ class ImportacionService:
                 asistencia_id = asistencia.asistencia_id
 
             else:  # SALIDA
-                # Buscar asistencia abierta en caché (límite 2 días)
                 asistencia_abierta = asistencias_abiertas.get(trabajador.trabajador_id)
-                limite = (fecha_hora - __import__('datetime').timedelta(days=2)).date()
+                limite = (fecha_hora - timedelta(days=2)).date()
 
                 if asistencia_abierta and asistencia_abierta.fecha >= limite:
                     asistencia = ImportacionRepository.actualizar_salida_y_estado(
                         db, asistencia_abierta, fecha_hora, turno
                     )
-                    # Ya no está abierta
                     del asistencias_abiertas[trabajador.trabajador_id]
                     asistencias_por_fecha[(trabajador.trabajador_id, asistencia.fecha)] = asistencia
                 else:
-                    key = (trabajador.trabajador_id, fecha_hora.date())
-                    asistencia_del_dia = asistencias_por_fecha.get(key)
-                    if asistencia_del_dia:
-                        # Ya existe cerrada para ese día — ignorar salida extra
-                        asistencia = asistencia_del_dia
+                    asistencia_dia = asistencias_por_fecha.get(key_dia)
+                    if asistencia_dia:
+                        asistencia = asistencia_dia
                     else:
-                        # Caso raro: salida sin entrada previa
+                        # Salida sin entrada previa
                         asistencia = ImportacionRepository.crear_asistencia(
                             db,
                             trabajador_id=trabajador.trabajador_id,
                             fecha=fecha_hora, salida_real=fecha_hora
                         )
                         db.flush()
-                        asistencias_por_fecha[key] = asistencia
+                        asistencias_por_fecha[key_dia] = asistencia
 
                 asistencia_id = asistencia.asistencia_id
 
@@ -312,8 +313,113 @@ class ImportacionService:
         )
 
     @staticmethod
+    def reprocesar_no_encontrados(
+        db: Session,
+        trabajador_id: int,
+        numero_empleado: str
+    ) -> None:
+        """
+        Procesa retroactivamente las checadas raw de un número de empleado que
+        quedaron como 'empleado_no_encontrado' porque el trabajador no existía.
+        Se llama justo después de crear un nuevo trabajador.
+        """
+        pendientes = ImportacionRepository.listar_raw_por_numero_no_encontrado(db, numero_empleado)
+        if not pendientes:
+            return
+
+        turnos_dict, tds_por_trabajador = ImportacionRepository.cargar_config_turnos(db)
+
+        asistencias = (
+            db.query(Asistencia)
+            .filter(Asistencia.trabajador_id == trabajador_id, Asistencia.deleted_at.is_(None))
+            .all()
+        )
+        asistencias_por_fecha: dict[tuple, Asistencia] = {
+            (trabajador_id, a.fecha): a for a in asistencias
+        }
+        asistencias_abiertas: dict[int, Asistencia] = {}
+        for a in sorted(asistencias, key=lambda x: x.fecha):
+            if a.salida_real is None:
+                asistencias_abiertas[trabajador_id] = a
+
+        pendientes.sort(key=lambda r: r.fecha_hora)
+        # {imp_id: [resueltos, procesados]}
+        # resueltos: todos los raw resueltos (procesado + ignorado) → decrementa no_registrados
+        # procesados: solo los que generan asistencia → incrementa registros_procesados
+        importaciones_afectadas: dict[int, list] = {}
+
+        for raw in pendientes:
+            fecha_hora = raw.fecha_hora
+            key_dia = (trabajador_id, fecha_hora.date())
+            turno = _obtener_turno_cache(trabajador_id, fecha_hora, tds_por_trabajador, turnos_dict)
+
+            if turno and turno.hora_entrada is None:
+                raw.resultado = 'ignorado'
+                entry = importaciones_afectadas.setdefault(raw.importacion_id, [0, 0])
+                entry[0] += 1  # resuelto
+                continue
+
+            asistencia_id = None
+
+            if raw.tipo_asistencia == 0:  # ENTRADA
+                asistencia_existente = asistencias_por_fecha.get(key_dia)
+                if not asistencia_existente:
+                    asistencia = ImportacionRepository.crear_asistencia(
+                        db, trabajador_id=trabajador_id,
+                        fecha=fecha_hora, turno=turno, entrada_real=fecha_hora
+                    )
+                    db.flush()
+                    asistencias_por_fecha[key_dia] = asistencia
+                    asistencias_abiertas[trabajador_id] = asistencia
+                elif not asistencia_existente.entrada_real:
+                    asistencia = ImportacionRepository.actualizar_entrada(
+                        db, asistencia_existente, fecha_hora, turno
+                    )
+                else:
+                    asistencia = asistencia_existente
+                asistencia_id = asistencia.asistencia_id
+
+            else:  # SALIDA
+                asistencia_abierta = asistencias_abiertas.get(trabajador_id)
+                limite = (fecha_hora - timedelta(days=2)).date()
+
+                if asistencia_abierta and asistencia_abierta.fecha >= limite:
+                    asistencia = ImportacionRepository.actualizar_salida_y_estado(
+                        db, asistencia_abierta, fecha_hora, turno
+                    )
+                    asistencias_abiertas.pop(trabajador_id, None)
+                    asistencias_por_fecha[(trabajador_id, asistencia.fecha)] = asistencia
+                else:
+                    asistencia_dia = asistencias_por_fecha.get(key_dia)
+                    if asistencia_dia:
+                        asistencia = asistencia_dia
+                    else:
+                        asistencia = ImportacionRepository.crear_asistencia(
+                            db, trabajador_id=trabajador_id,
+                            fecha=fecha_hora, salida_real=fecha_hora
+                        )
+                        db.flush()
+                        asistencias_por_fecha[key_dia] = asistencia
+                asistencia_id = asistencia.asistencia_id
+
+            raw.resultado = 'procesado'
+            raw.asistencia_id = asistencia_id
+            entry = importaciones_afectadas.setdefault(raw.importacion_id, [0, 0])
+            entry[0] += 1  # resuelto
+            entry[1] += 1  # procesado
+
+        for imp_id, (resueltos, procesados) in importaciones_afectadas.items():
+            importacion = ImportacionRepository.obtener_por_id(db, imp_id)
+            if importacion:
+                importacion.no_registrados = max(0, importacion.no_registrados - resueltos)
+                importacion.registros_procesados += procesados
+
+        db.commit()
+
+    @staticmethod
     def obtener_historial(db: Session) -> ImportacionHistorialResponse:
         total, data = ImportacionRepository.listar_historial(db)
+        pendientes_por_import = ImportacionRepository.contar_ids_pendientes_por_importacion(db)
         items = [
             ImportacionHistorialItem(
                 id=imp.importacion_checador_id,
@@ -321,8 +427,7 @@ class ImportacionService:
                 ruta=imp.ruta,
                 importado_por=imp.usuario.nombre if imp.usuario else 'Desconocido',
                 registros_procesados=imp.registros_procesados,
-                errores=imp.no_registrados,
-                estado="completado"
+                ids_no_registrados=pendientes_por_import.get(imp.importacion_checador_id, 0)
             )
             for imp in data
         ]
@@ -344,7 +449,7 @@ class ImportacionService:
             RegistroRawItem(
                 numero_empleado_raw=r.numero_empleado_raw,
                 nombre_raw=r.nombre_raw,
-                evento='IN' if r.tipo_asistencia == 1 else 'OUT',
+                evento='IN' if r.tipo_asistencia == 0 else 'OUT',
                 fecha_hora=r.fecha_hora,
                 resultado=r.resultado or '',
                 asistencia_estado=r.asistencia.estado if r.asistencia else None,
