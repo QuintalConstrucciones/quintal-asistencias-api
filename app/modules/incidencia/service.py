@@ -99,11 +99,23 @@ class IncidenciaService:
             )
 
     @staticmethod
+    def delete_incidencia(db: Session, folio: str) -> Incidencia | None:
+        """
+        Realiza la baja lógica (soft delete) de una incidencia por su folio (RF-49).
+        Retorna None si no existe o ya fue eliminada.
+        """
+        incidencia = IncidenciaRepository.get_by_folio(db, folio)
+        if not incidencia or incidencia.deleted_at is not None:
+            return None
+        return IncidenciaRepository.soft_delete(db, incidencia)
+
+    @staticmethod
     def list_incidencias(
         db: Session,
         buscar: str = None,
         tipo: str = None,
-        page: int = 1
+        page: int = 1,
+        per_page: int = 5
     ):
         """
         Obtiene la lista paginada y filtrada de incidencias con la información formateada.
@@ -111,7 +123,6 @@ class IncidenciaService:
         from app.schemas.incidencia_schema import IncidenciaListResponse, IncidenciaListItem
         from typing import Optional
 
-        per_page = 5
         data, total = IncidenciaRepository.list_incidencias(
             db=db,
             buscar=buscar,

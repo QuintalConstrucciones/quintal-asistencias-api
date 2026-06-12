@@ -26,7 +26,7 @@ def crear_turno(
     return TurnoService.crear(db, form)
 
 
-@router.put("/{turno_id}", response_model=TurnoResponse)
+@router.patch("/{turno_id}", response_model=TurnoResponse)
 def actualizar_turno(
     turno_id: int,
     form: TurnoUpdate,

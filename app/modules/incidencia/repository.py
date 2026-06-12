@@ -36,6 +36,17 @@ class IncidenciaRepository:
         return db.query(Incidencia).filter(Incidencia.folio == folio).first()
 
     @staticmethod
+    def soft_delete(db: Session, incidencia: Incidencia) -> Incidencia:
+        """
+        Realiza la baja lógica (soft delete) de una incidencia.
+        """
+        from datetime import datetime
+        incidencia.deleted_at = datetime.utcnow()
+        db.commit()
+        db.refresh(incidencia)
+        return incidencia
+
+    @staticmethod
     def list_incidencias(
         db: Session,
         buscar: Optional[str] = None,

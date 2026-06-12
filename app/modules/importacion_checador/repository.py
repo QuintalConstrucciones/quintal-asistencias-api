@@ -116,7 +116,10 @@ class ImportacionRepository:
     @staticmethod
     def cargar_checadas_existentes(db: Session) -> dict[str, list]:
         """
-        Carga (empleado → [datetimes]) de checadas ya procesadas o duplicadas.
+        Carga (empleado → [datetimes]) de checadas ya resueltas: procesadas,
+        duplicadas o ignoradas. Las ignoradas se incluyen para que, al reimportar
+        el archivo acumulativo, esas checadas se salten en lugar de volver a
+        intentarse (el admin ya decidió descartarlas).
         Excluye 'empleado_no_encontrado' para permitir reintentos.
         Retorna dict indexado para búsqueda eficiente de duplicados.
         """
@@ -126,7 +129,7 @@ class ImportacionRepository:
                 RegistroChecadorRaw.numero_empleado_raw,
                 RegistroChecadorRaw.fecha_hora
             )
-            .filter(RegistroChecadorRaw.resultado.in_(['procesado', 'duplicado']))
+            .filter(RegistroChecadorRaw.resultado.in_(['procesado', 'duplicado', 'ignorado']))
             .all()
         )
         index: dict[str, list] = {}
@@ -205,6 +208,20 @@ class ImportacionRepository:
             RegistroChecadorRaw.fecha_hora == fecha_hora,
             RegistroChecadorRaw.resultado == 'empleado_no_encontrado'
         ).first()
+
+    @staticmethod
+    def listar_raw_por_numero_no_encontrado(
+        db: Session,
+        numero_empleado_raw: str
+    ) -> list[RegistroChecadorRaw]:
+        """
+        Todas las checadas de un ID que quedaron como 'empleado_no_encontrado'
+        (en cualquier importación), para resolverlas en bloque.
+        """
+        return db.query(RegistroChecadorRaw).filter(
+            RegistroChecadorRaw.numero_empleado_raw == numero_empleado_raw,
+            RegistroChecadorRaw.resultado == 'empleado_no_encontrado'
+        ).all()
 
     @staticmethod
     def actualizar_raw_resultado(

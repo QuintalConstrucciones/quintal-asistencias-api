@@ -1,6 +1,18 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.routes import auth_routes, asistencia_routes, categoria_routes, importacion_checador_routes, incidencia_routes, turno_routes, reporte_routes
+
+from app.routes import (
+    auth_routes, 
+    asistencia_routes, 
+    categoria_routes, 
+    incidencia_routes, 
+    trabajador_routes, 
+    turno_routes, 
+    importacion_checador_routes, 
+    reporte_routes
+)
+
+
 
 app = FastAPI(
     title="Quintal Control API",
@@ -22,10 +34,16 @@ app.include_router(auth_routes.router)
 app.include_router(asistencia_routes.router)
 app.include_router(categoria_routes.router)
 app.include_router(incidencia_routes.router)
+app.include_router(trabajador_routes.router)
+app.include_router(turno_routes.router)
+app.include_router(auth_routes.router)
+app.include_router(asistencia_routes.router)
+app.include_router(categoria_routes.router)
+app.include_router(incidencia_routes.router)
+app.include_router(trabajador_routes.router)  # Viene de develop
 app.include_router(importacion_checador_routes.router)
 app.include_router(turno_routes.router)
-app.include_router(reporte_routes.router)
-
+app.include_router(reporte_routes.router)     # Viene de feature/reporte_diario
 
 
 @app.get("/")

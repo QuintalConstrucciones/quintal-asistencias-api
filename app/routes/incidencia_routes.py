@@ -62,6 +62,7 @@ def listar_incidencias(
     buscar: str = Query(None, description="Filtra por nombre o número de empleado"),
     tipo: str = Query(None, description="Filtra por el enum de tipo de incidencia"),
     page: int = Query(1, ge=1, description="Número de página para la paginación"),
+    per_page: int = Query(5, ge=1, le=100, description="Registros por página"),
     db: Session = Depends(get_db),
     current_user: UsuarioSistema = Depends(get_current_user)
 ):
@@ -73,29 +74,29 @@ def listar_incidencias(
         db=db,
         buscar=buscar,
         tipo=tipo,
-        page=page
+        page=page,
+        per_page=per_page
     )
 
-
-@router.delete("/{id}", response_model=MessageResponse, status_code=status.HTTP_200_OK)
+@router.delete("/{id}", status_code=status.HTTP_200_OK)
 def delete_incidencia(
     id: str,
     db: Session = Depends(get_db),
     current_user: UsuarioSistema = Depends(get_current_user)
 ):
     """
-    Eliminar físicamente una incidencia existente por su folio.
-    
-    - **Requisito de seguridad**: Cabecera 'Authorization: Bearer <token>' con un token JWT válido.
+    Elimina (baja lógica) una incidencia existente por su folio (RF-49).
+
     - **Path Parameter**: 'id' representa el folio de la incidencia (ej: 'INC-001').
     """
-    deleted = IncidenciaService.delete_incidencia(db=db, folio=id)
-    if not deleted:
+    incidencia = IncidenciaService.delete_incidencia(db=db, folio=id)
+    if not incidencia:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"La incidencia con folio '{id}' no existe en la base de datos."
+            detail=f"La incidencia con folio '{id}' no existe en la base de datos o ya fue eliminada."
         )
-    return {"message": "ok"}
+    return {"folio": id, "mensaje": "Incidencia eliminada correctamente"}
+
 
 
 
