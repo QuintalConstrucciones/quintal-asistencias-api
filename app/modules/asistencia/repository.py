@@ -1,5 +1,5 @@
 from sqlalchemy.orm import Session
-from sqlalchemy import and_
+from sqlalchemy import and_, or_
 from datetime import date
 from typing import List, Tuple, Optional
 from app.models.trabajador_model import Trabajador
@@ -116,3 +116,19 @@ class AsistenciaRepository:
             return turno_general.turno
 
         return None
+
+    @staticmethod
+    def get_by_id(db: Session, asistencia_id: int) -> Optional[Asistencia]:
+        """Obtiene una asistencia (no eliminada) por su ID."""
+        return db.query(Asistencia).filter(
+            Asistencia.asistencia_id == asistencia_id,
+            Asistencia.deleted_at.is_(None)
+        ).first()
+
+    @staticmethod
+    def set_actividad(db: Session, asistencia: Asistencia, actividad: Optional[str]) -> Asistencia:
+        """Asigna o limpia la actividad de una asistencia y persiste el cambio."""
+        asistencia.actividad = actividad
+        db.commit()
+        db.refresh(asistencia)
+        return asistencia

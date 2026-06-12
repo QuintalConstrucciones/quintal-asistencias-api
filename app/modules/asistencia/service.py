@@ -1,8 +1,13 @@
 from sqlalchemy.orm import Session
 from datetime import date
 from typing import Optional
+from fastapi import HTTPException, status
 from app.modules.asistencia.repository import AsistenciaRepository
-from app.schemas.asistencia_schema import AsistenciaDiariaResponse, AsistenciaDiariaItem
+from app.schemas.asistencia_schema import (
+    AsistenciaDiariaResponse,
+    AsistenciaDiariaItem,
+    ActividadResponse,
+)
 
 class AsistenciaService:
     @staticmethod
@@ -60,6 +65,7 @@ class AsistenciaService:
                 nombre_completo += " " + " ".join(apellidos)
 
             item = AsistenciaDiariaItem(
+                asistencia_id=asistencia.asistencia_id,
                 id_empleado=trabajador.trabajador_id,
                 numero_empleado=trabajador.numero_empleado,
                 nombre=nombre_completo.strip(),
@@ -69,7 +75,8 @@ class AsistenciaService:
                 salida_real=salida_real,
                 estado=estado_item,
                 tuvo_retardo=tuvo_retardo,
-                salio_antes=salio_antes
+                salio_antes=salio_antes,
+                actividad=asistencia.actividad
             )
             data_items.append(item)
 
@@ -79,4 +86,40 @@ class AsistenciaService:
             page=page,
             per_page=per_page,
             data=data_items
+        )
+
+    @staticmethod
+    def guardar_actividad(db: Session, asistencia_id: int, descripcion: str) -> ActividadResponse:
+        """
+        Registra o actualiza la actividad realizada en una asistencia (RF-42, RF-43).
+        """
+        asistencia = AsistenciaRepository.get_by_id(db, asistencia_id)
+        if not asistencia:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Asistencia no encontrada"
+            )
+
+        asistencia = AsistenciaRepository.set_actividad(db, asistencia, descripcion.strip())
+        return ActividadResponse(
+            asistencia_id=asistencia.asistencia_id,
+            actividad=asistencia.actividad
+        )
+
+    @staticmethod
+    def eliminar_actividad(db: Session, asistencia_id: int) -> ActividadResponse:
+        """
+        Elimina la actividad registrada en una asistencia (RF-44).
+        """
+        asistencia = AsistenciaRepository.get_by_id(db, asistencia_id)
+        if not asistencia:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Asistencia no encontrada"
+            )
+
+        asistencia = AsistenciaRepository.set_actividad(db, asistencia, None)
+        return ActividadResponse(
+            asistencia_id=asistencia.asistencia_id,
+            actividad=asistencia.actividad
         )
