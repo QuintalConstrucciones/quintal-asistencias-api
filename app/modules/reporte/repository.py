@@ -8,6 +8,7 @@ from app.models.asistencia_model import Asistencia
 from app.models.categoria_model import Categoria
 from app.models.turno_dia_semana_model import TurnoDiaSemana
 from app.models.turno_model import Turno
+from app.modules.turno.seleccion import seleccionar_tds_para_fecha, dia_semana_sistema
 
 
 ETIQUETAS_DIA = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb']
@@ -29,7 +30,7 @@ INCIDENCIA_LABEL = {
 
 def dia_semana_idx(fecha: date) -> int:
     """0=Domingo, 1=Lunes, ..., 6=Sábado (consistente con turno_dia_semana)."""
-    return (fecha.weekday() + 1) % 7
+    return dia_semana_sistema(fecha)
 
 
 def rango_dias(inicio: date, fin: date) -> list[date]:
@@ -86,17 +87,5 @@ class ReporteRepository:
     @staticmethod
     def turno_para_dia(tds_list: list, turnos_dict: dict, fecha: date) -> Optional[Turno]:
         """Turno aplicable a un día: prioridad excepción del día > default general."""
-        dia = dia_semana_idx(fecha)
-        excepcion = None
-        default = None
-        for tds in tds_list:
-            if tds.fecha_inicio and tds.fecha_inicio > fecha:
-                continue
-            if tds.fecha_fin and tds.fecha_fin < fecha:
-                continue
-            if tds.es_default == 0 and tds.dia_semana == dia:
-                excepcion = tds
-            elif tds.es_default == 1:
-                default = tds
-        elegido = excepcion or default
+        elegido = seleccionar_tds_para_fecha(tds_list, fecha)
         return turnos_dict.get(elegido.turno_id) if elegido else None

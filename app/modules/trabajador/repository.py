@@ -24,6 +24,20 @@ class TrabajadorRepository:
         )
 
     @staticmethod
+    def get_by_id_incluyendo_inactivos(db: Session, trabajador_id: int) -> Optional[Trabajador]:
+        """
+        Obtiene un trabajador por su ID sin filtrar por deleted_at.
+        Los trabajadores dados de baja (activo=0, deleted_at seteado) también deben
+        poder consultarse en las vistas de solo lectura (detalle, historial de
+        asistencia e incidencias).
+        """
+        return (
+            db.query(Trabajador)
+            .filter(Trabajador.trabajador_id == trabajador_id)
+            .first()
+        )
+
+    @staticmethod
     def get_by_numero_empleado(db: Session, numero_empleado: str) -> Optional[Trabajador]:
         """Verifica si ya existe un trabajador con el mismo número de empleado."""
         return (
@@ -169,13 +183,11 @@ class TrabajadorRepository:
         Retorna (trabajador, turno_default, excepciones_tds) para construir el detalle.
         turno_default es el Turno con es_default=1 y dia_semana IS NULL.
         excepciones_tds son los TurnoDiaSemana con es_default=1 y dia_semana IS NOT NULL.
+        Incluye trabajadores dados de baja (deleted_at seteado) para poder ver su detalle.
         """
         trabajador = (
             db.query(Trabajador)
-            .filter(
-                Trabajador.trabajador_id == trabajador_id,
-                Trabajador.deleted_at.is_(None)
-            )
+            .filter(Trabajador.trabajador_id == trabajador_id)
             .first()
         )
         if not trabajador:

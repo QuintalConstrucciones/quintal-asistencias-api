@@ -11,8 +11,7 @@ from reportlab.platypus import (
     SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak, HRFlowable
 )
 
-EMPRESA = "QUINTAL CONSTRUCCIONES"
-DEPARTAMENTO = "OBRA"
+EMPRESA = "CASAS QUINTAL"
 QUINTAL = colors.HexColor("#c2703e")
 
 DIAS_NOMBRE = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo']
@@ -74,8 +73,7 @@ def pdf_semanal(dias, reportes, inicio: date, fin: date) -> bytes:
         elementos.append(Paragraph(f"{r['numero_empleado']}. {r['nombre'].upper()}", s['worker']))
         elementos.append(Spacer(1, 2))
         elementos.append(Paragraph(
-            f"<b>Departamento:</b> {DEPARTAMENTO} &nbsp;&nbsp;&nbsp; "
-            f"<b>Puesto:</b> {r['categoria']} &nbsp;&nbsp;&nbsp; <b>Subdepartamento:</b>",
+            f"<b>Categoría:</b> {r['categoria']}",
             s['small']
         ))
         elementos.append(Spacer(1, 6))

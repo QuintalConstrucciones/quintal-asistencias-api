@@ -192,12 +192,18 @@ class TrabajadorService:
         db.commit()
         db.refresh(trabajador)
 
-        # 12. Reprocesar checadas raw pendientes para este número de empleado
+        # 12. Reprocesar checadas raw pendientes para este número de empleado.
+        #     El trabajador ya quedó persistido (paso 11); si el reproceso falla
+        #     no debe tumbar la creación. Se revierte la sesión y se continúa
+        #     (las checadas pendientes podrán reprocesarse reimportando).
         if payload.numero_empleado:
             from app.modules.importacion_checador.service import ImportacionService
-            ImportacionService.reprocesar_no_encontrados(
-                db, trabajador.trabajador_id, payload.numero_empleado
-            )
+            try:
+                ImportacionService.reprocesar_no_encontrados(
+                    db, trabajador.trabajador_id, payload.numero_empleado
+                )
+            except Exception:
+                db.rollback()
 
         # 13. Nombre completo para la respuesta
         partes = [trabajador.nombre, trabajador.apellido_paterno]
@@ -392,10 +398,10 @@ class TrabajadorService:
     ) -> TrabajadorAsistenciaHistorialResponse:
         """
         Obtiene y formatea el historial de asistencias de un trabajador.
-        Valida que el trabajador exista.
+        Valida que el trabajador exista. Incluye trabajadores dados de baja.
         """
-        # 1. Validar que el trabajador exista
-        trabajador = TrabajadorRepository.get_by_id(db, trabajador_id)
+        # 1. Validar que el trabajador exista (incluyendo inactivos)
+        trabajador = TrabajadorRepository.get_by_id_incluyendo_inactivos(db, trabajador_id)
         if not trabajador:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -444,10 +450,10 @@ class TrabajadorService:
     ) -> TrabajadorIncidenciasResponse:
         """
         Obtiene y formatea el historial de incidencias de un trabajador.
-        Valida que el trabajador exista.
+        Valida que el trabajador exista. Incluye trabajadores dados de baja.
         """
-        # 1. Validar que el trabajador exista
-        trabajador = TrabajadorRepository.get_by_id(db, trabajador_id)
+        # 1. Validar que el trabajador exista (incluyendo inactivos)
+        trabajador = TrabajadorRepository.get_by_id_incluyendo_inactivos(db, trabajador_id)
         if not trabajador:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -486,18 +492,26 @@ class TrabajadorService:
         Realiza la baja lógica (soft delete) de un trabajador.
         Valida que el trabajador exista y esté activo.
         """
-        # 1. Validar que el trabajador exista
-        trabajador = TrabajadorRepository.get_by_id(db, trabajador_id)
+        # 1. Validar que el trabajador exista (incluyendo inactivos, para dar un
+        #    mensaje correcto si ya está dado de baja).
+        trabajador = TrabajadorRepository.get_by_id_incluyendo_inactivos(db, trabajador_id)
         if not trabajador:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Trabajador no encontrado"
             )
 
-        # 2. Ejecutar soft delete en repositorio
+        # 2. No se puede dar de baja a un trabajador que ya está inactivo.
+        if trabajador.activo == 0 or trabajador.deleted_at is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="El trabajador ya está dado de baja"
+            )
+
+        # 3. Ejecutar soft delete en repositorio
         trabajador_desactivado = TrabajadorRepository.soft_delete(db, trabajador)
 
-        # 3. Construir nombre completo
+        # 4. Construir nombre completo
         apellidos = []
         if trabajador_desactivado.apellido_paterno:
             apellidos.append(trabajador_desactivado.apellido_paterno)

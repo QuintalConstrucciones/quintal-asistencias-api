@@ -12,19 +12,14 @@ class IncidenciaService:
         """
         Genera el siguiente folio secuencial único para una incidencia.
         El formato de salida es 'INC-XXX' (por ejemplo: INC-001, INC-008, INC-010).
+        Se calcula el máximo numéricamente para que no se rompa al superar INC-999.
         """
-        last_folio = IncidenciaRepository.get_last_folio(db)
-        if not last_folio:
-            return "INC-001"
-        
-        # Intentar extraer la parte numérica usando regex
-        match = re.match(r"^INC-(\d+)$", last_folio)
-        if match:
-            current_num = int(match.group(1))
-            next_num = current_num + 1
-            return f"INC-{next_num:03d}"
-        
-        return "INC-001"
+        max_num = 0
+        for folio in IncidenciaRepository.get_all_folios(db):
+            match = re.match(r"^INC-(\d+)$", folio)
+            if match:
+                max_num = max(max_num, int(match.group(1)))
+        return f"INC-{max_num + 1:03d}"
 
     @staticmethod
     def create_incidencia(db: Session, data: IncidenciaCreate, current_user_id: int) -> Incidencia:
@@ -33,7 +28,16 @@ class IncidenciaService:
         
         - Genera automáticamente un folio secuencial único.
         - Asigna el ID del usuario autenticado (extraído de JWT) al campo usuario_sistema_id (autorizado_por).
+        - Impide registrar más de una incidencia activa por asistencia (día).
         """
+        # 0. Evitar incidencias duplicadas para la misma asistencia.
+        existente = IncidenciaRepository.get_activa_por_asistencia(db, data.asistencia_id)
+        if existente:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Esta asistencia ya tiene una incidencia registrada ({existente.folio})."
+            )
+
         # 1. Generar folio secuencial
         folio = IncidenciaService.generate_next_folio(db)
         
