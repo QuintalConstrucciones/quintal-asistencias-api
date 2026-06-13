@@ -1,8 +1,13 @@
 from sqlalchemy.orm import Session
 from datetime import date
 from typing import Optional
+from fastapi import HTTPException, status
 from app.modules.asistencia.repository import AsistenciaRepository
-from app.schemas.asistencia_schema import AsistenciaDiariaResponse, AsistenciaDiariaItem
+from app.schemas.asistencia_schema import (
+    AsistenciaDiariaResponse,
+    AsistenciaDiariaItem,
+    ActividadResponse,
+)
 
 class AsistenciaService:
     @staticmethod
@@ -42,21 +47,11 @@ class AsistenciaService:
                 horario = f"{turno.hora_entrada.strftime('%H:%M')} - {turno.hora_salida.strftime('%H:%M')}"
 
             # 2. Formatear entrada y salida reales y mapear campos de asistencia
-            entrada_real = None
-            salida_real = None
-            if asistencia:
-                if asistencia.entrada_real:
-                    entrada_real = asistencia.entrada_real.strftime("%H:%M")
-                if asistencia.salida_real:
-                    salida_real = asistencia.salida_real.strftime("%H:%M")
-                estado_item = asistencia.estado
-                tuvo_retardo = asistencia.tuvo_retardo
-                salio_antes = asistencia.salio_antes
-            else:
-                # Si no hay registro de asistencia, su estado por defecto es 'falta'
-                estado_item = "falta"
-                tuvo_retardo = 0
-                salio_antes = 0
+            entrada_real = asistencia.entrada_real.strftime("%H:%M") if asistencia.entrada_real else None
+            salida_real = asistencia.salida_real.strftime("%H:%M") if asistencia.salida_real else None
+            estado_item = asistencia.estado
+            tuvo_retardo = asistencia.tuvo_retardo
+            salio_antes = asistencia.salio_antes
 
             # 3. Construir nombre completo (nombre + apellidos)
             apellidos = []
@@ -70,6 +65,7 @@ class AsistenciaService:
                 nombre_completo += " " + " ".join(apellidos)
 
             item = AsistenciaDiariaItem(
+                asistencia_id=asistencia.asistencia_id,
                 id_empleado=trabajador.trabajador_id,
                 numero_empleado=trabajador.numero_empleado,
                 nombre=nombre_completo.strip(),
@@ -79,7 +75,8 @@ class AsistenciaService:
                 salida_real=salida_real,
                 estado=estado_item,
                 tuvo_retardo=tuvo_retardo,
-                salio_antes=salio_antes
+                salio_antes=salio_antes,
+                actividad=asistencia.actividad
             )
             data_items.append(item)
 
@@ -89,4 +86,40 @@ class AsistenciaService:
             page=page,
             per_page=per_page,
             data=data_items
+        )
+
+    @staticmethod
+    def guardar_actividad(db: Session, asistencia_id: int, descripcion: str) -> ActividadResponse:
+        """
+        Registra o actualiza la actividad realizada en una asistencia (RF-42, RF-43).
+        """
+        asistencia = AsistenciaRepository.get_by_id(db, asistencia_id)
+        if not asistencia:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Asistencia no encontrada"
+            )
+
+        asistencia = AsistenciaRepository.set_actividad(db, asistencia, descripcion.strip())
+        return ActividadResponse(
+            asistencia_id=asistencia.asistencia_id,
+            actividad=asistencia.actividad
+        )
+
+    @staticmethod
+    def eliminar_actividad(db: Session, asistencia_id: int) -> ActividadResponse:
+        """
+        Elimina la actividad registrada en una asistencia (RF-44).
+        """
+        asistencia = AsistenciaRepository.get_by_id(db, asistencia_id)
+        if not asistencia:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Asistencia no encontrada"
+            )
+
+        asistencia = AsistenciaRepository.set_actividad(db, asistencia, None)
+        return ActividadResponse(
+            asistencia_id=asistencia.asistencia_id,
+            actividad=asistencia.actividad
         )

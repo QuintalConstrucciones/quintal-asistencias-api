@@ -5,7 +5,11 @@ from typing import Optional
 
 from app.core.database import get_db
 from app.core.dependencies import get_current_user
-from app.schemas.asistencia_schema import AsistenciaDiariaResponse
+from app.schemas.asistencia_schema import (
+    AsistenciaDiariaResponse,
+    ActividadInput,
+    ActividadResponse,
+)
 from app.modules.asistencia.service import AsistenciaService
 
 router = APIRouter(prefix="/asistencia", tags=["Asistencias"])
@@ -37,3 +41,32 @@ def get_asistencia_diaria(
         categoria=categoria,
         buscar=buscar
     )
+
+
+@router.put("/{asistencia_id}/actividad", response_model=ActividadResponse)
+def guardar_actividad(
+    asistencia_id: int,
+    data: ActividadInput,
+    db: Session = Depends(get_db),
+    current_user = Depends(get_current_user)
+):
+    """
+    Registra o actualiza la actividad realizada en una asistencia (RF-42, RF-43).
+    """
+    return AsistenciaService.guardar_actividad(
+        db=db,
+        asistencia_id=asistencia_id,
+        descripcion=data.descripcion
+    )
+
+
+@router.delete("/{asistencia_id}/actividad", response_model=ActividadResponse)
+def eliminar_actividad(
+    asistencia_id: int,
+    db: Session = Depends(get_db),
+    current_user = Depends(get_current_user)
+):
+    """
+    Elimina la actividad registrada en una asistencia (RF-44).
+    """
+    return AsistenciaService.eliminar_actividad(db=db, asistencia_id=asistencia_id)

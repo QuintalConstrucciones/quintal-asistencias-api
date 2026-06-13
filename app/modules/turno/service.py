@@ -18,7 +18,17 @@ def _calcular_cruza_medianoche(hora_entrada, hora_salida) -> int:
 class TurnoService:
 
     @staticmethod
-    def listar(db: Session) -> TurnoListResponse:
+    def _es_descanso(turno) -> bool:
+        """El turno de descanso del sistema (id reservado o sin hora de entrada)."""
+        return turno.turno_id == TURNO_DESCANSO_ID or turno.hora_entrada is None
+
+    @staticmethod
+    def listar(db: Session, incluir_descanso: bool = True) -> TurnoListResponse:
+        """
+        Lista los turnos. Por defecto incluye el turno 'Descanso' (lo necesitan
+        las excepciones de turno). La pantalla de turnos lo excluye, ya que es
+        administrado por el sistema y no debe mostrarse al administrador.
+        """
         turnos = TurnoRepository.get_all(db)
         data = [
             TurnoResponse(
@@ -31,6 +41,7 @@ class TurnoService:
                 asignados=asignados
             )
             for turno, asignados in turnos
+            if incluir_descanso or not TurnoService._es_descanso(turno)
         ]
         return TurnoListResponse(total=len(data), data=data)
 
@@ -69,6 +80,12 @@ class TurnoService:
                 detail="Turno no encontrado"
             )
 
+        if TurnoService._es_descanso(turno):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="El turno Descanso es del sistema y no puede modificarse"
+            )
+
         # Usar valores actuales si no se envían en el form
         nueva_entrada = form.hora_entrada or turno.hora_entrada
         nueva_salida = form.hora_salida or turno.hora_salida
@@ -105,6 +122,12 @@ class TurnoService:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Turno no encontrado"
+            )
+
+        if TurnoService._es_descanso(turno):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="El turno Descanso es del sistema y no puede eliminarse"
             )
 
         # Verificar que no tenga trabajadores asignados activos

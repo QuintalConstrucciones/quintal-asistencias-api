@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -11,10 +11,13 @@ router = APIRouter(prefix="/turnos", tags=["Turnos"])
 
 @router.get("", response_model=TurnoListResponse)
 def listar_turnos(
+    incluir_descanso: bool = Query(
+        True, description="Si es False, excluye el turno 'Descanso' del sistema"
+    ),
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user)
 ):
-    return TurnoService.listar(db)
+    return TurnoService.listar(db, incluir_descanso=incluir_descanso)
 
 
 @router.post("", response_model=TurnoResponse)
@@ -26,7 +29,7 @@ def crear_turno(
     return TurnoService.crear(db, form)
 
 
-@router.put("/{turno_id}", response_model=TurnoResponse)
+@router.patch("/{turno_id}", response_model=TurnoResponse)
 def actualizar_turno(
     turno_id: int,
     form: TurnoUpdate,
