@@ -1,4 +1,4 @@
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import and_, or_
 from datetime import date
 from typing import List, Tuple, Optional
@@ -7,6 +7,7 @@ from app.models.asistencia_model import Asistencia
 from app.models.categoria_model import Categoria
 from app.models.turno_dia_semana_model import TurnoDiaSemana
 from app.models.turno_model import Turno
+from app.modules.turno.seleccion import seleccionar_tds_para_fecha
 
 class AsistenciaRepository:
     @staticmethod
@@ -76,46 +77,21 @@ class AsistenciaRepository:
     def get_turno_for_trabajador(db: Session, trabajador_id: int, fecha_consulta: date) -> Optional[Turno]:
         """
         Determina el turno correspondiente de un trabajador para una fecha dada.
-        Considera excepciones (es_default=0) y turnos por defecto para el día de la semana.
+        Usa la misma regla que la importación y el reporte semanal:
+        excepción del día (es_default=0 y dia_semana coincide) por encima del
+        default general (es_default=1).
         """
-        # 1. Buscar turno de excepción para esta fecha específica (es_default = 0)
-        turno_excepcion = db.query(TurnoDiaSemana).filter(
-            TurnoDiaSemana.trabajador_id == trabajador_id,
-            TurnoDiaSemana.es_default == 0,
-            TurnoDiaSemana.fecha_inicio <= fecha_consulta,
-            TurnoDiaSemana.fecha_fin >= fecha_consulta,
-            TurnoDiaSemana.deleted_at.is_(None)
-        ).first()
-
-        if turno_excepcion:
-            return turno_excepcion.turno
-
-        # 2. Si no hay excepción, buscar el turno default para el día de la semana
-        # 0=dom, 1=lun, 2=mar, 3=mie, 4=jue, 5=vie, 6=sab
-        dia_semana = (fecha_consulta.weekday() + 1) % 7
-
-        turno_default = db.query(TurnoDiaSemana).filter(
-            TurnoDiaSemana.trabajador_id == trabajador_id,
-            TurnoDiaSemana.es_default == 1,
-            TurnoDiaSemana.dia_semana == dia_semana,
-            TurnoDiaSemana.deleted_at.is_(None)
-        ).first()
-
-        if turno_default:
-            return turno_default.turno
-
-        # 3. Fallback: buscar default general sin día de semana especificado
-        turno_general = db.query(TurnoDiaSemana).filter(
-            TurnoDiaSemana.trabajador_id == trabajador_id,
-            TurnoDiaSemana.es_default == 1,
-            TurnoDiaSemana.dia_semana.is_(None),
-            TurnoDiaSemana.deleted_at.is_(None)
-        ).first()
-
-        if turno_general:
-            return turno_general.turno
-
-        return None
+        tds_list = (
+            db.query(TurnoDiaSemana)
+            .options(joinedload(TurnoDiaSemana.turno))
+            .filter(
+                TurnoDiaSemana.trabajador_id == trabajador_id,
+                TurnoDiaSemana.deleted_at.is_(None),
+            )
+            .all()
+        )
+        elegido = seleccionar_tds_para_fecha(tds_list, fecha_consulta)
+        return elegido.turno if elegido else None
 
     @staticmethod
     def get_by_id(db: Session, asistencia_id: int) -> Optional[Asistencia]:

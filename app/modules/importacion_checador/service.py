@@ -10,7 +10,8 @@ from app.modules.importacion_checador.repository import (
     _minutos_tarde,
     _calcular_flags_entrada
 )
-from app.modules.importacion_checador.utils import parsear_txt, obtener_dia_semana
+from app.modules.importacion_checador.utils import parsear_txt
+from app.modules.turno.seleccion import seleccionar_tds_para_fecha
 from app.utils.timezone import to_cdmx
 from app.schemas.importacion_schema import (
     ImportacionResponse,
@@ -33,27 +34,11 @@ def _obtener_turno_cache(
     Sin queries a la BD — O(k) donde k = registros del trabajador en turno_dia_semana.
     Prioridad: excepcion del dia > default.
     """
-    dia_semana = obtener_dia_semana(fecha)
-    fecha_date = fecha.date()
     tds_list = tds_por_trabajador.get(trabajador_id, [])
-
-    excepcion = None
-    default = None
-
-    for tds in tds_list:
-        if tds.fecha_inicio > fecha_date:
-            continue
-        if tds.fecha_fin is not None and tds.fecha_fin < fecha_date:
-            continue
-        if tds.es_default == 0 and tds.dia_semana == dia_semana:
-            excepcion = tds
-        elif tds.es_default == 1:
-            default = tds
-
-    turno_id = (excepcion or default)
-    if not turno_id:
+    elegido = seleccionar_tds_para_fecha(tds_list, fecha.date())
+    if not elegido:
         return None
-    return turnos_dict.get(turno_id.turno_id)
+    return turnos_dict.get(elegido.turno_id)
 
 
 
