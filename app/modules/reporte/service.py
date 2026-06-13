@@ -50,6 +50,23 @@ def _detalle_dia(asistencia, turno, fecha: date, fecha_ingreso) -> dict:
         entrada = asistencia.entrada_real.strftime('%H:%M') if asistencia.entrada_real else None
         salida = asistencia.salida_real.strftime('%H:%M') if asistencia.salida_real else None
         tipo = _incidencia_tipo(asistencia)
+        if tipo == 'permiso_sin_goce':
+            if asistencia.estado == 'falta':
+                underlying = 'F'
+            elif asistencia.tuvo_retardo == 1:
+                underlying = 'R'
+            elif asistencia.salio_antes == 1:
+                underlying = 'S'
+            elif asistencia.estado == 'incompleta':
+                underlying = 'IC'
+            else:
+                underlying = 'A'
+            return {
+                'badge': 'PS',
+                'underlying_badge': underlying,
+                'entrada': entrada, 'salida': salida,
+                'estado_texto': INCIDENCIA_LABEL.get('permiso_sin_goce', 'Permiso sin goce'),
+            }
         if tipo:
             return {
                 'badge': INCIDENCIA_BADGE.get(tipo, 'J'),
@@ -114,18 +131,21 @@ class ReporteService:
                 d['fecha'] = fecha
                 detalle_dias.append(d)
 
-                if d['badge'] in DIAS_TRABAJADOS_BADGES:
+                badge_count = d.get('underlying_badge', d['badge'])
+                if badge_count in DIAS_TRABAJADOS_BADGES:
                     dias_trabajados += 1
-                if d['badge'] == 'R':
+                if badge_count == 'R':
                     retardos += 1
-                if d['badge'] == 'F':
+                if badge_count == 'F':
                     faltas += 1
-                if d['badge'] == 'S':
+                if badge_count == 'S':
                     salidas_antes += 1
                 if asistencia and asistencia.entrada_real and asistencia.salida_real:
                     delta = (asistencia.salida_real - asistencia.entrada_real).total_seconds() / 60
                     if delta > 0:
                         tiempo_min += int(delta)
+
+            faltas += retardos // 3
 
             reportes.append({
                 'numero_empleado': t.numero_empleado,
