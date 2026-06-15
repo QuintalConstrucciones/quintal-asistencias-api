@@ -1,7 +1,7 @@
 # Acceso a datos / repositorio para trabajador
 from datetime import date, datetime
 from sqlalchemy.orm import Session
-from sqlalchemy import or_, and_
+from sqlalchemy import or_, and_, func
 from typing import Optional, Tuple, List
 from app.models.trabajador_model import Trabajador
 from app.models.asistencia_model import Asistencia
@@ -285,9 +285,13 @@ class TrabajadorRepository:
 
         total = query.count()
         offset = (page - 1) * per_page
+        # Orden numérico natural por número de empleado (1, 2, 10, 300, 1000...).
+        # Se ordena por longitud y luego por valor para evitar el orden alfabético
+        # ("300" después de "1000") sin arriesgar un CAST que rompería la lista si
+        # algún número no fuera puramente numérico.
         resultados = (
             query
-            .order_by(Trabajador.numero_empleado.asc())
+            .order_by(func.length(Trabajador.numero_empleado).asc(), Trabajador.numero_empleado.asc())
             .offset(offset)
             .limit(per_page)
             .all()
