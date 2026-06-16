@@ -8,11 +8,10 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.dependencies import get_current_user
-from app.schemas.reporte_schema import ReporteSemanalResponse
+from app.schemas.reporte_schema import ReporteSemanalResponse, ReporteDiarioResponse
 from app.modules.reporte.service import ReporteService
 from app.modules.reporte import pdf as reporte_pdf
 from app.modules.reporte import excel as reporte_excel
-from app.modules.asistencia.service import AsistenciaService
 
 router = APIRouter(prefix="/reportes", tags=["Reportes"])
 
@@ -34,28 +33,20 @@ def _archivo(contenido: bytes, nombre: str, media: str) -> StreamingResponse:
     )
 
 
-def _estado_label(item) -> str:
-    if item.estado == 'falta':
+def _estado_label(estado: str, tuvo_retardo: int, salio_antes: int) -> str:
+    if estado == 'falta':
         return 'Falta'
-    if item.tuvo_retardo:
+    if estado == 'descanso':
+        return 'Descanso'
+    if tuvo_retardo:
         return 'Retardo'
-    if item.salio_antes:
+    if salio_antes:
         return 'Salió antes'
-    if item.estado == 'puntual':
+    if estado == 'puntual':
         return 'Puntual'
-    if item.estado == 'incompleta':
+    if estado == 'incompleta':
         return 'Incompleta'
-    return item.estado
-
-
-def _filas_diario(db: Session, fecha: Optional[date], categoria: str) -> tuple[str, list]:
-    fecha = fecha or date.today()
-    resp = AsistenciaService.get_asistencia_diaria(
-        db=db, fecha_consulta=fecha, page=1, per_page=10000,
-        estado='todos', categoria=categoria, buscar=''
-    )
-    fecha_str = resp.fecha
-    return fecha_str, resp.data
+    return estado
 
 
 # ──────────────────────────────────────────────────────────────────────────
@@ -77,6 +68,22 @@ def reporte_semanal(
         fecha_inicio = fecha_inicio or ini
         fecha_fin = fecha_fin or fin
     return ReporteService.obtener_semanal(db, fecha_inicio, fecha_fin)
+
+
+@router.get("/diario", response_model=ReporteDiarioResponse)
+def reporte_diario(
+    fecha: Optional[date] = Query(None, description="Fecha del reporte (YYYY-MM-DD)"),
+    categoria: str = Query("todas", description="Filtrar por categoría (todas, ID o nombre)"),
+    page: int = Query(1, ge=1),
+    per_page: int = Query(100, ge=1, le=500),
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """
+    Reporte de asistencia del día para TODOS los trabajadores activos: los ausentes
+    en día laboral se muestran como falta y los días de descanso como tal.
+    """
+    return ReporteService.obtener_diario(db, fecha or date.today(), categoria, page, per_page)
 
 
 # ──────────────────────────────────────────────────────────────────────────
@@ -113,23 +120,20 @@ def exportar_diario(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
-    fecha_str, items = _filas_diario(db, fecha, categoria)
+    f = fecha or date.today()
+    fecha_str = f.strftime('%Y-%m-%d')
+    rows = ReporteService.computar_diario(db, f, categoria)
     base = f"reporte_dia_{fecha_str}"
+    filas = [
+        [r['numero_empleado'], r['nombre'], r['categoria'],
+         r['entrada'] or '—', r['salida'] or '—',
+         _estado_label(r['estado'], r['tuvo_retardo'], r['salio_antes'])]
+        for r in rows
+    ]
 
     if formato == "excel":
-        filas = [
-            [it.numero_empleado, it.nombre, it.categoria,
-             it.entrada_real or '—', it.salida_real or '—', _estado_label(it)]
-            for it in items
-        ]
         contenido = reporte_excel.excel_diario(fecha_str, filas)
         return _archivo(contenido, f"{base}.xlsx", MEDIA_XLSX)
-
-    filas = [
-        [it.numero_empleado, it.nombre, it.categoria,
-         it.entrada_real or '—', it.salida_real or '—', _estado_label(it)]
-        for it in items
-    ]
     contenido = reporte_pdf.pdf_diario(fecha_str, filas)
     return _archivo(contenido, f"{base}.pdf", MEDIA_PDF)
 
@@ -142,13 +146,15 @@ def exportar_actividades(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
-    fecha_str, items = _filas_diario(db, fecha, categoria)
+    f = fecha or date.today()
+    fecha_str = f.strftime('%Y-%m-%d')
+    rows = ReporteService.computar_diario(db, f, categoria)
     base = f"reporte_actividades_{fecha_str}"
     filas = [
-        [it.numero_empleado, it.nombre, it.categoria,
-         it.entrada_real or '—', it.salida_real or '—',
-         it.actividad or 'Sin actividad registrada']
-        for it in items
+        [r['numero_empleado'], r['nombre'], r['categoria'],
+         r['entrada'] or '—', r['salida'] or '—',
+         r['actividad'] or 'Sin actividad registrada']
+        for r in rows
     ]
 
     if formato == "excel":

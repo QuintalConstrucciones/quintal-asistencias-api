@@ -15,6 +15,8 @@ from app.schemas.reporte_schema import (
     ReporteSemanalResponse,
     ReporteSemanalItem,
     DiaColumna,
+    ReporteDiarioItem,
+    ReporteDiarioResponse,
 )
 
 DIAS_TRABAJADOS_BADGES = {'A', 'R', 'S', 'IC'}
@@ -160,6 +162,98 @@ class ReporteService:
             })
 
         return dias, reportes
+
+    @staticmethod
+    def computar_diario(db: Session, fecha: date, categoria: str = "todas") -> list[dict]:
+        """
+        Calcula el reporte de un día para TODOS los trabajadores activos:
+        - Presentes: usan los datos reales de su asistencia.
+        - Ausentes en día laboral: se marcan como 'falta'.
+        - Día de descanso (turno sin hora de entrada): se marcan como 'descanso'.
+        - Antes de su ingreso o en su primer día sin checada (RN-05): no se listan.
+        Ordenado numéricamente por número de empleado.
+        """
+        trabajadores = ReporteRepository.cargar_trabajadores(db)
+        turnos_dict, tds_por_trab = ReporteRepository.cargar_config_turnos(db)
+        asistencias = ReporteRepository.cargar_asistencias(db, fecha, fecha)
+
+        cat = (categoria or "todas").strip().lower()
+        rows = []
+        for t in trabajadores:
+            if cat != "todas":
+                if cat.isdigit():
+                    if t.categoria_id != int(cat):
+                        continue
+                elif not t.categoria or t.categoria.nombre.lower() != cat:
+                    continue
+
+            turno = ReporteRepository.turno_para_dia(
+                tds_por_trab.get(t.trabajador_id, []), turnos_dict, fecha
+            )
+            asistencia = asistencias.get((t.trabajador_id, fecha))
+
+            horario = None
+            if turno and turno.hora_entrada and turno.hora_salida:
+                horario = f"{turno.hora_entrada.strftime('%H:%M')} - {turno.hora_salida.strftime('%H:%M')}"
+
+            if asistencia is not None:
+                entrada = asistencia.entrada_real.strftime('%H:%M') if asistencia.entrada_real else None
+                salida = asistencia.salida_real.strftime('%H:%M') if asistencia.salida_real else None
+                estado = asistencia.estado
+                tuvo_retardo = asistencia.tuvo_retardo
+                salio_antes = asistencia.salio_antes
+                actividad = asistencia.actividad
+            else:
+                if turno is not None and turno.hora_entrada is None:
+                    estado = 'descanso'
+                elif t.fecha_ingreso and fecha < t.fecha_ingreso:
+                    continue   # aún no era empleado
+                elif t.fecha_ingreso and fecha == t.fecha_ingreso:
+                    continue   # RN-05: el primer día no cuenta como falta
+                else:
+                    estado = 'falta'
+                entrada = salida = actividad = None
+                tuvo_retardo = salio_antes = 0
+
+            rows.append({
+                'numero_empleado': t.numero_empleado,
+                'nombre': _nombre_completo(t),
+                'categoria': t.categoria.nombre if t.categoria else 'Sin categoría',
+                'horario': horario,
+                'entrada': entrada,
+                'salida': salida,
+                'estado': estado,
+                'tuvo_retardo': tuvo_retardo,
+                'salio_antes': salio_antes,
+                'actividad': actividad,
+            })
+
+        rows.sort(key=lambda r: (len(r['numero_empleado']), r['numero_empleado']))
+        return rows
+
+    @staticmethod
+    def obtener_diario(
+        db: Session, fecha: date, categoria: str, page: int, per_page: int
+    ) -> ReporteDiarioResponse:
+        rows = ReporteService.computar_diario(db, fecha, categoria)
+        total = len(rows)
+        inicio = (page - 1) * per_page
+        data = [
+            ReporteDiarioItem(
+                numero_empleado=r['numero_empleado'],
+                nombre=r['nombre'],
+                categoria=r['categoria'],
+                horario=r['horario'],
+                entrada_real=r['entrada'],
+                salida_real=r['salida'],
+                estado=r['estado'],
+                tuvo_retardo=r['tuvo_retardo'],
+                salio_antes=r['salio_antes'],
+                actividad=r['actividad'],
+            )
+            for r in rows[inicio:inicio + per_page]
+        ]
+        return ReporteDiarioResponse(fecha=fecha.strftime('%Y-%m-%d'), total=total, data=data)
 
     @staticmethod
     def obtener_semanal(db: Session, inicio: date, fin: date) -> ReporteSemanalResponse:
